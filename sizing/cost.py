@@ -4,6 +4,8 @@
 Для своего оборудования добавлено обслуживание как доля капитальных затрат в год, а сеть между
 серверами, СХД и размещение в стойках можно учесть долей infra_share к оборудованию.
 Облако: почасовая оплата по требованию или резервирование на весь срок со скидкой (cloud_reserved).
+Дисконтирование (discount_rate, годовая ставка): покупка оборудования оплачивается сразу, а электричество,
+обслуживание, облако и API считаются равными ежемесячными платежами и приводятся к сегодняшнему дню.
 """
 from __future__ import annotations
 
@@ -29,9 +31,21 @@ class Cost:
         return total / self.tokens_total_m if self.tokens_total_m else math.inf
 
 
+def present_value_factor(annual_rate: float, months: int) -> float:
+    """Во сколько раз сумма равных ежемесячных платежей за months месяцев дороже, чем их стоимость сегодня.
+
+    Месячная ставка выводится из годовой: (1 + r)^(1/12) - 1. При нулевой ставке множитель равен 1.
+    """
+    monthly = (1 + annual_rate) ** (1 / 12) - 1
+    if monthly <= 0:
+        return 1.0
+    return (1 - (1 + monthly) ** -months) / monthly / months
+
+
 def estimate(sc: Scenario, gpu: GPU, plan: Plan, econ: dict) -> Cost:
     years = econ["years"]
     months = 12 * years
+    pv = present_value_factor(econ.get("discount_rate", 0.0), months)
     capex = plan.total_gpus * (gpu.price_usd + gpu.platform_usd_per_gpu) * (1 + econ.get("infra_share", 0.0))
     power_kw = plan.total_gpus * gpu.tdp_w / 1000 * econ["server_power_overhead"] * econ["pue"]
     energy = power_kw * HOURS_PER_YEAR * years * econ["electricity_usd_per_kwh"]
@@ -49,4 +63,5 @@ def estimate(sc: Scenario, gpu: GPU, plan: Plan, econ: dict) -> Cost:
     hit = sc.prefix_cache_hit
     api = calls * (sc.avg_prompt_tokens * ((1 - hit) * price_in + hit * price_cached) + sc.avg_output_tokens * price_out) / 1e6
     tokens_m = calls * (sc.avg_prompt_tokens + sc.avg_output_tokens) / 1e6
-    return Cost(capex, energy + maintenance, capex + energy + maintenance, cloud, api, tokens_m)
+    opex = (energy + maintenance) * pv
+    return Cost(capex, opex, capex + opex, cloud * pv, api * pv, tokens_m)

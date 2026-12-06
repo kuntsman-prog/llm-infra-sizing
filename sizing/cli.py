@@ -13,7 +13,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .catalog import Scenario, load_gpus, load_models, load_scenario, validate
+from .catalog import Scenario, ValidationError, load_gpus, load_models, load_scenario, validate, validate_economics
 from .cost import estimate
 from .memory import kv_bytes_per_token, kv_gb_per_sequence, weights_gb
 from .plan import best_plan
@@ -162,34 +162,46 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("models")
     sub.add_parser("gpus")
     a = p.parse_args(argv)
+    try:
+        return run_command(a)
+    except ValidationError as exc:
+        flag = CALC_FLAGS.get(exc.field) if a.cmd == "calc" and not exc.where else None
+        print(f"ошибка в параметрах: {exc.message} (флаг {flag})" if flag else f"ошибка в параметрах: {exc}")
+        return 2
 
+
+# Поля сценария и экономики и флаги calc, которые их задают: сообщение об ошибке называет флаг
+CALC_FLAGS = {
+    "users": "--users", "requests_per_user_per_day": "--requests-per-day", "llm_calls_per_request": "--calls-per-request",
+    "peak_hour_share": "--peak-share", "avg_prompt_tokens": "--prompt", "avg_output_tokens": "--output",
+    "target_ttft_s": "--ttft", "target_tpot_ms": "--tpot", "prefix_cache_hit": "--prefix-cache", "kv_kb_per_token": "--kv-kb",
+    "api_usd_per_m_input": "--api-in", "api_usd_per_m_output": "--api-out", "api_usd_per_m_cached": "--api-cached",
+    "reserved_discount": "--reserved-discount", "infra_share": "--infra-share", "discount_rate": "--discount-rate",
+}
+
+
+def run_command(a: argparse.Namespace) -> int:
     if a.cmd == "scenario":
         return cmd_scenario(a.path, a.gpu, a.sort)
     if a.cmd == "ask":
         from .interactive import run
         return run()
     if a.cmd == "calc":
-        try:
-            sc = validate(Scenario(
-                name="Расчёт из командной строки", description="", model=a.model, quant=a.quant, kv_dtype=a.kv_dtype,
-                users=a.users, requests_per_user_per_day=a.requests_per_day, llm_calls_per_request=a.calls_per_request,
-                peak_hour_share=a.peak_share, avg_prompt_tokens=a.prompt, avg_output_tokens=a.output,
-                target_ttft_s=a.ttft, target_tpot_ms=a.tpot, ha=not a.no_ha, always_on=not a.working_hours,
-                prefix_cache_hit=a.prefix_cache, kv_kb_per_token=a.kv_kb, api_usd_per_m_input=a.api_in,
-                api_usd_per_m_output=a.api_out, api_usd_per_m_cached=a.api_cached))
-        except ValueError as exc:
-            print(f"ошибка в параметрах: {exc}")
-            return 2
+        sc = validate(Scenario(
+            name="Расчёт из командной строки", description="", model=a.model, quant=a.quant, kv_dtype=a.kv_dtype,
+            users=a.users, requests_per_user_per_day=a.requests_per_day, llm_calls_per_request=a.calls_per_request,
+            peak_hour_share=a.peak_share, avg_prompt_tokens=a.prompt, avg_output_tokens=a.output,
+            target_ttft_s=a.ttft, target_tpot_ms=a.tpot, ha=not a.no_ha, always_on=not a.working_hours,
+            prefix_cache_hit=a.prefix_cache, kv_kb_per_token=a.kv_kb, api_usd_per_m_input=a.api_in,
+            api_usd_per_m_output=a.api_out, api_usd_per_m_cached=a.api_cached))
         econ_override = {"cloud_reserved": a.cloud_reserved}
         if a.reserved_discount is not None:
             econ_override["reserved_discount"] = a.reserved_discount
         if a.infra_share is not None:
             econ_override["infra_share"] = a.infra_share
         if a.discount_rate is not None:
-            if not 0 <= a.discount_rate < 1:
-                print("ошибка в параметрах: ставка дисконтирования задаётся долей от 0 до 1, например 0.1")
-                return 2
             econ_override["discount_rate"] = a.discount_rate
+        validate_economics({**load_gpus()[1], **econ_override})
         return report(sc, a.gpu, econ_override, sort=a.sort)
     if a.cmd == "kv":
         m = load_models()[a.model]

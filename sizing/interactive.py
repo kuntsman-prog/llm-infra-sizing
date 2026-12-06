@@ -7,7 +7,7 @@ from typing import Callable
 
 import yaml
 
-from .catalog import ROOT, Scenario, load_gpus, load_models, validate
+from .catalog import BYTES_PER_PARAM, KV_BYTES, ROOT, SCENARIO_LIMITS, Scenario, limit_violation, load_gpus, load_models, validate
 from .cli import report
 
 
@@ -23,6 +23,17 @@ def ask(prompt: str, default, cast: Callable = str, check: Callable | None = Non
             return value
         except ValueError:
             print(f"  некорректное значение{': ' + hint if hint else ''}")
+
+
+def ask_field(prompt: str, name: str, default, cast: Callable):
+    """Вопрос о числовом поле сценария: проверка и подсказка из таблицы SCENARIO_LIMITS."""
+    lim = SCENARIO_LIMITS[name]
+    while True:
+        value = ask(prompt, default, cast)
+        msg = limit_violation(lim, value)
+        if not msg:
+            return value
+        print(f"  {msg}")
 
 
 def yes(raw: str) -> bool:
@@ -53,21 +64,21 @@ def run() -> int:
 
     print("Модель:")
     model = choose("Выберите модель", list(models), d.model)
-    print("Квантизация весов: fp16 (без потерь), fp8, int8, int4 (в 4 раза меньше памяти, возможна потеря качества)")
-    quant = ask("Квантизация весов", d.quant, str, lambda v: v in ("fp16", "bf16", "fp8", "int8", "int4"), "fp16, bf16, fp8, int8 или int4")
-    kv = ask("Тип KV-кэша", d.kv_dtype, str, lambda v: v in ("fp16", "bf16", "fp8"), "fp16, bf16 или fp8")
+    print("Квантизация весов: fp16 (без потерь), fp8, int8, int4 и fp4 (в 4 раза меньше памяти, возможна потеря качества; fp4 считается быстрее только на Blackwell)")
+    quant = ask("Квантизация весов", d.quant, str, lambda v: v in BYTES_PER_PARAM, ", ".join(BYTES_PER_PARAM))
+    kv = ask("Тип KV-кэша", d.kv_dtype, str, lambda v: v in KV_BYTES, ", ".join(KV_BYTES))
 
     print("\nНагрузка:")
-    users = ask("Пользователей", d.users, int, lambda v: v > 0, "целое число больше нуля")
-    rpd = ask("Запросов на пользователя в день", d.requests_per_user_per_day, float, lambda v: v > 0)
-    calls = ask("Вызовов модели на один запрос (для агентов больше 1)", d.llm_calls_per_request, float, lambda v: v > 0)
-    peak = ask("Доля дневного трафика в пиковый час, от 0 до 1", d.peak_hour_share, float, lambda v: 0 < v <= 1)
-    prompt = ask("Средняя длина промпта, токенов (с найденными фрагментами для RAG)", d.avg_prompt_tokens, int, lambda v: v > 0)
-    output = ask("Средняя длина ответа, токенов", d.avg_output_tokens, int, lambda v: v > 0)
+    users = ask_field("Пользователей", "users", d.users, int)
+    rpd = ask_field("Запросов на пользователя в день", "requests_per_user_per_day", d.requests_per_user_per_day, float)
+    calls = ask_field("Вызовов модели на один запрос (для агентов больше 1)", "llm_calls_per_request", d.llm_calls_per_request, float)
+    peak = ask_field("Доля дневного трафика в пиковый час, от 0,042 до 1", "peak_hour_share", d.peak_hour_share, float)
+    prompt = ask_field("Средняя длина промпта, токенов (с найденными фрагментами для RAG)", "avg_prompt_tokens", d.avg_prompt_tokens, int)
+    output = ask_field("Средняя длина ответа, токенов", "avg_output_tokens", d.avg_output_tokens, int)
 
     print("\nТребования:")
-    ttft = ask("Время до первого токена не больше, секунд", d.target_ttft_s, float, lambda v: v > 0)
-    tpot = ask("Время на каждый следующий токен не больше, мс (60 мс быстрее чтения)", d.target_tpot_ms, float, lambda v: v > 0)
+    ttft = ask_field("Время до первого токена не больше, секунд", "target_ttft_s", d.target_ttft_s, float)
+    tpot = ask_field("Время на каждый следующий токен не больше, мс (60 мс быстрее чтения)", "target_tpot_ms", d.target_tpot_ms, float)
     ha = ask("Нужна резервная реплика N+1, да/нет", "да", yes, hint="да или нет")
     always = ask("Облако арендуется круглосуточно, да/нет (нет: только рабочие часы)", "да", yes, hint="да или нет")
 

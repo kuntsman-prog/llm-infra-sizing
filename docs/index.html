@@ -166,11 +166,11 @@ details.adv summary { cursor: pointer; font: 600 13px var(--font-display); lette
       <legend>Нагрузка</legend>
       <div class="row">
         <label for="users">Пользователей<input id="users" type="number" min="1" step="1"></label>
-        <label for="rpd">Запросов в день на польз.<input id="rpd" type="number" min="0.1" step="any"></label>
+        <label for="rpd">Запросов в день на польз.<input id="rpd" type="number" min="0" step="any"></label>
       </div>
       <div class="row">
-        <label for="calls">Вызовов модели на запрос<input id="calls" type="number" min="1" step="any"></label>
-        <label for="peak">Доля трафика в пиковый час<input id="peak" type="number" min="0.01" max="1" step="0.01"></label>
+        <label for="calls">Вызовов модели на запрос<input id="calls" type="number" min="0" step="any"></label>
+        <label for="peak">Доля трафика в пиковый час<input id="peak" type="number" min="0.041666666666666664" max="1" step="0.01"></label>
       </div>
       <div class="row">
         <label for="prompt">Промпт, токенов<input id="prompt" type="number" min="1" step="1"></label>
@@ -185,8 +185,8 @@ details.adv summary { cursor: pointer; font: 600 13px var(--font-display); lette
     <fieldset>
       <legend>Цели по скорости</legend>
       <div class="row">
-        <label for="ttft">До первого токена, с<input id="ttft" type="number" min="0.05" step="any"></label>
-        <label for="tpot">На токен, мс<input id="tpot" type="number" min="1" step="any"></label>
+        <label for="ttft">До первого токена, с<input id="ttft" type="number" min="0" step="any"></label>
+        <label for="tpot">На токен, мс<input id="tpot" type="number" min="0" step="any"></label>
       </div>
       <label class="check" for="ha"><input id="ha" type="checkbox"> Резервная реплика (N+1)</label>
       <label class="check" for="always"><input id="always" type="checkbox"> Облако круглосуточно, а не только в рабочие часы</label>
@@ -218,8 +218,8 @@ details.adv summary { cursor: pointer; font: 600 13px var(--font-display); lette
           <label for="overhead">Сервер к TDP GPU, раз<input id="overhead" type="number" min="1" step="0.1" value="1.6"></label>
         </div>
         <div class="row">
-          <label for="maint">Обслуживание, % в год<input id="maint" type="number" min="0" step="1" value="10"></label>
-          <label for="disc">Ставка дисконтирования, %<input id="disc" type="number" min="0" max="99" step="1" value="0"></label>
+          <label for="maint">Обслуживание, % в год<input id="maint" type="number" min="0" step="any" value="10"></label>
+          <label for="disc">Ставка дисконтирования, %<input id="disc" type="number" min="0" max="100" step="any" value="0"></label>
         </div>
         <div class="row">
           <label for="memEff">Эффективность памяти, %<input id="memEff" type="number" min="10" max="100" step="5" value="60"></label>
@@ -352,6 +352,7 @@ details.adv summary { cursor: pointer; font: 600 13px var(--font-display); lette
           <tbody id="gpu-rows"></tbody>
         </table>
       </div>
+      <p class="error" id="gpu-error" role="alert" hidden style="padding: 0 18px;"></p>
       <p class="hint" style="padding: 0 18px 12px;">Цены ориентировочные и зависят от рынка и поставщика. Перед решением подставьте коммерческие предложения.</p>
     </details>
 
@@ -495,26 +496,85 @@ function estimate(s, g, p, e) {
   const tokensM = calls * (s.prompt + s.output) / 1e6;
   return { capex, own: capex + (energy + maint) * pv, cloud: cloud * pv, api: api * pv, tokensM };
 }
+// Проверка ввода. Ограничения записаны один раз в таблице, в единицах предметной области (доли, а не проценты);
+// та же таблица есть в Python (SCENARIO_LIMITS и ECONOMICS_LIMITS в sizing/catalog.py), тест tests/test_validation.py
+// сверяет их поле в поле и по поведению на границах. Ключ: имя поля в Python; key: поле в s; input: id поля формы;
+// scale 100: поле на странице в процентах. Поля без пары в Python: эффективности движка и цены GPU.
+const INF = Infinity;
+const LIMITS = {
+  users: { key: "users", input: "users", label: "число пользователей", min: 1, integer: true },
+  requests_per_user_per_day: { key: "rpd", input: "rpd", label: "запросов на пользователя в день", min: 0, minIn: false },
+  llm_calls_per_request: { key: "calls", input: "calls", label: "вызовов модели на запрос", min: 0, minIn: false,
+    hint: "среднее может быть меньше 1, если часть ответов берётся из кэша" },
+  peak_hour_share: { key: "peak", input: "peak", label: "доля трафика в пиковый час", min: 1 / 24, max: 1, minText: "1/24 (около 0,0417)",
+    hint: "пиковый час не может нести меньше 1/24 дневного трафика" },
+  working_days_per_month: { key: "days", input: "days", label: "рабочих дней в месяц", min: 1, max: 31, integer: true },
+  avg_prompt_tokens: { key: "prompt", input: "prompt", label: "длина промпта, токенов", min: 1, integer: true },
+  avg_output_tokens: { key: "output", input: "output", label: "длина ответа, токенов", min: 1, integer: true },
+  prefix_cache_hit: { key: "prefixPct", input: "prefix", label: "доля промпта из кэша префиксов", min: 0, max: 0.99, scale: 100,
+    hint: "в каждом запросе есть новый текст, весь промпт из кэша не берётся" },
+  kv_kb_per_token: { key: "kvKb", input: "kvkb", label: "KV-кэш на токен, КБ", min: 0, hint: "0: по формуле модели" },
+  target_ttft_s: { key: "ttft", input: "ttft", label: "время до первого токена, с", min: 0, minIn: false },
+  target_tpot_ms: { key: "tpot", input: "tpot", label: "время на токен, мс", min: 0, minIn: false },
+  target_utilization: { key: "util", input: "util", label: "целевая загрузка реплик в пик", min: 0.1, max: 1, scale: 100,
+    hint: "ниже 10% в пик простаивает почти вся мощность" },
+  api_usd_per_m_input: { key: "apiIn", input: "api-in", label: "цена API за 1М входных токенов, $", min: 0, optional: true },
+  api_usd_per_m_output: { key: "apiOut", input: "api-out", label: "цена API за 1М выходных токенов, $", min: 0, optional: true },
+  api_usd_per_m_cached: { key: "apiCached", input: "api-cached", label: "цена API за 1М кэшированных токенов, $", min: 0, optional: true },
+  years: { key: "years", input: "years", label: "горизонт расчёта, лет", min: 1, max: 10, integer: true,
+    hint: "оборудование покупается один раз, его замена не учитывается" },
+  electricity_usd_per_kwh: { key: "kwh", input: "kwh", label: "цена электроэнергии, $/кВт·ч", min: 0 },
+  pue: { key: "pue", input: "pue", label: "PUE дата-центра", min: 1, hint: "вся энергия ЦОД не может быть меньше энергии оборудования" },
+  server_power_overhead: { key: "overhead", input: "overhead", label: "потребление сервера к TDP GPU", min: 1,
+    hint: "сервер не потребляет меньше своих GPU" },
+  maintenance_share_per_year: { key: "maint", input: "maint", label: "обслуживание, доля стоимости оборудования в год", min: 0, scale: 100 },
+  infra_share: { key: "infraPct", input: "infra", label: "сеть, СХД и размещение, доля стоимости оборудования", min: 0, scale: 100 },
+  reserved_discount: { key: "resDisc", input: "resdisc", label: "скидка за резерв в облаке", min: 0, max: 0.9, scale: 100 },
+  discount_rate: { key: "disc", input: "disc", label: "ставка дисконтирования", min: 0, max: 1, scale: 100 },
+  // только на странице
+  memory_efficiency: { key: "memEff", input: "memEff", label: "эффективность памяти", min: 0.1, max: 1, scale: 100 },
+  compute_efficiency: { key: "cmpEff", input: "cmpEff", label: "эффективность вычислений", min: 0.1, max: 1, scale: 100 },
+  price_usd: { gpu: "price", label: "цена GPU, $", min: 0 },
+  platform_usd_per_gpu: { gpu: "platform", label: "сервер на GPU, $", min: 0 },
+  cloud_usd_per_hour: { gpu: "cloud", label: "облако, $/ч", min: 0 },
+};
+const limitOf = name => ({ min: -INF, max: INF, minIn: true, maxIn: true, integer: false, optional: false, minText: "", hint: "", scale: 1, ...LIMITS[name] });
+// Число для сообщения: до 12 значащих цифр без экспоненты, целое без дробной части, десятичная запятая (как format_number в Python)
+function formatNumber(x) {
+  if (x === 0) return "0";
+  if (!Number.isFinite(x)) return String(x);
+  x = Number(x.toPrecision(12));
+  if (Number.isInteger(x) && Math.abs(x) < 1e15) return String(x);
+  const decimals = Math.max(0, 11 - Number(x.toExponential(11).split("e")[1]));
+  let text = x.toFixed(Math.min(decimals, 100));
+  if (text.includes(".")) text = text.replace(/0+$/, "").replace(/\.$/, "");
+  return text.replace(".", ",");
+}
+function describeRange(l) {
+  const unit = l.scale === 100 ? "%" : "";
+  const lo = l.minText || formatNumber(l.min * l.scale) + unit, hi = formatNumber(l.max * l.scale) + unit;
+  let text;
+  if (l.max === INF) text = l.minIn ? `не меньше ${lo}` : `больше ${lo}`;
+  else if (l.minIn && l.maxIn) text = `от ${lo} до ${hi}`;
+  else if (l.minIn) text = `не меньше ${lo} и меньше ${hi}`;
+  else if (l.maxIn) text = `больше ${lo} и не больше ${hi}`;
+  else text = `больше ${lo} и меньше ${hi}`;
+  return (l.integer ? "целое число " : "") + text;
+}
+// Сообщение об ошибке или null; v в единицах страницы (проценты для scale 100). Формат как limit_violation в Python.
+function limitViolation(name, v) {
+  const l = limitOf(name);
+  if (v === null || v === undefined || Number.isNaN(v)) return l.optional && !Number.isNaN(v) ? null : `${l.label}: значение не задано; допустимо ${describeRange(l)}`;
+  const x = v / l.scale;
+  const ok = (l.minIn ? x >= l.min : x > l.min) && (l.maxIn ? x <= l.max : x < l.max) && (!l.integer || Number.isInteger(x));
+  if (ok) return null;
+  return `${l.label}: получено ${formatNumber(v)}${l.scale === 100 ? "%" : ""}; допустимо ${describeRange(l)}${l.hint ? ` (${l.hint})` : ""}`;
+}
 function validate(s) {
-  const positive = { users: "число пользователей", rpd: "запросов на пользователя в день", calls: "вызовов модели на запрос",
-    prompt: "длина промпта", output: "длина ответа", ttft: "время до первого токена", tpot: "время на токен", days: "число рабочих дней", years: "горизонт расчёта" };
-  for (const [k, label] of Object.entries(positive)) {
-    if (!(s[k] > 0)) return { field: k, msg: `Значение «${label}» должно быть больше нуля.` };
-  }
-  if (!(s.peak > 0 && s.peak <= 1)) return { field: "peak", msg: "Доля трафика в пиковый час должна быть от 0 до 1, например 0.2." };
-  if (s.days > 31) return { field: "days", msg: "Рабочих дней в месяце не может быть больше 31." };
-  if (!(s.pue >= 1)) return { field: "pue", msg: "PUE не может быть меньше 1: это отношение всей энергии ЦОД к энергии оборудования." };
-  if (!(s.overhead >= 1)) return { field: "overhead", msg: "Потребление сервера не может быть меньше потребления его GPU: коэффициент от 1." };
-  for (const [k, label] of [["memEff", "эффективность памяти"], ["cmpEff", "эффективность вычислений"], ["util", "целевая загрузка"]])
-    if (!(s[k] >= 10 && s[k] <= 100)) return { field: k, msg: `Значение «${label}» задаётся в процентах от 10 до 100.` };
-  if (!(s.maint >= 0)) return { field: "maint", msg: "Обслуживание не может быть отрицательным." };
-  if (!(s.disc >= 0 && s.disc < 100)) return { field: "disc", msg: "Ставка дисконтирования задаётся в процентах от 0 до 99." };
-  if (s.prefixPct !== undefined) {
-    if (!(s.prefixPct >= 0 && s.prefixPct < 100)) return { field: "prefixPct", msg: "Доля промпта из кэша префиксов задаётся в процентах от 0 до 99." };
-    if (!(s.kvKb >= 0)) return { field: "kvKb", msg: "KV-кэш на токен не может быть отрицательным; оставьте поле пустым, чтобы считать по формуле модели." };
-    if (!(s.resDisc >= 0 && s.resDisc <= 90)) return { field: "resDisc", msg: "Скидка за резерв задаётся в процентах от 0 до 90." };
-    if (!(s.infraPct >= 0)) return { field: "infraPct", msg: "Доля сети, СХД и размещения не может быть отрицательной." };
-    if (s.apiCached !== null && !(s.apiCached >= 0)) return { field: "apiCached", msg: "Цена кэшированных токенов не может быть отрицательной; оставьте поле пустым, чтобы считать как входные." };
+  for (const [name, l] of Object.entries(LIMITS)) {
+    if (l.gpu) continue;
+    const msg = limitViolation(name, s[l.key]);
+    if (msg) return { field: l.key, input: l.input, msg };
   }
   return null;
 }
@@ -555,6 +615,7 @@ const NUM_FIELDS = { users: "users", rpd: "rpd", calls: "calls", peak: "peak", p
 const gpus = JSON.parse(JSON.stringify(GPUS));
 let activePreset = "assistant";
 
+const sentence = msg => msg[0].toUpperCase() + msg.slice(1) + ".";
 const fmtMoney = x => x >= 1e6 ? `$${(x / 1e6).toFixed(2)}M` : `$${Math.round(x / 1e3)}K`;
 const fmtInt = x => Math.round(x).toLocaleString("ru-RU");
 const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
@@ -585,16 +646,25 @@ function renderPresets() {
   }
   $("preset-desc").innerHTML = activePreset ? PRESETS[activePreset].desc : "Свои параметры. Выберите сценарий выше, чтобы вернуться к примеру.";
 }
+const gpuErrors = {};
 function renderGpuTable() {
   $("gpu-rows").innerHTML = "";
   for (const [name, g] of Object.entries(gpus)) {
     const tr = document.createElement("tr");
     tr.innerHTML = `<td class="name">${name}${g.production ? "" : '<span class="pill warn">стенд</span>'}</td><td>${g.vram}</td><td>${g.bw}</td><td>${g.tflops}</td><td>${g.fp8 || "нет"}</td><td>${g.fp4 || "нет"}</td><td>${g.link === "nvlink" ? "NVLink" : "PCIe"}</td>`;
-    for (const key of ["price", "platform", "cloud"]) {
+    for (const [limit, key] of [["price_usd", "price"], ["platform_usd_per_gpu", "platform"], ["cloud_usd_per_hour", "cloud"]]) {
       const td = document.createElement("td"), inp = document.createElement("input");
-      inp.type = "number"; inp.min = "0"; inp.step = key === "cloud" ? "0.1" : "100"; inp.value = g[key];
-      inp.id = `gpu-${name}-${key}`; inp.setAttribute("aria-label", `${name}: ${key === "price" ? "цена GPU" : key === "platform" ? "сервер на GPU" : "облако в час"}`);
-      inp.addEventListener("input", () => { const v = parseFloat(inp.value); if (v >= 0) { g[key] = v; update(); } });
+      inp.type = "number"; inp.min = String(LIMITS[limit].min); inp.step = key === "cloud" ? "0.1" : "100"; inp.value = g[key];
+      inp.id = `gpu-${name}-${key}`; inp.setAttribute("aria-label", `${name}: ${LIMITS[limit].label}`);
+      // Неверная цена не попадает в расчёт: таблица остаётся на прежней цене, а под ней сообщение об ошибке
+      inp.addEventListener("input", () => {
+        const v = parseFloat(inp.value), msg = limitViolation(limit, v);
+        if (msg) inp.setAttribute("aria-invalid", "true"); else inp.removeAttribute("aria-invalid");
+        gpuErrors[inp.id] = msg ? sentence(`${name}, ${msg}`) : null;
+        const shown = Object.values(gpuErrors).filter(Boolean);
+        $("gpu-error").textContent = shown.join(" "); $("gpu-error").hidden = !shown.length;
+        if (!msg) { g[key] = v; update(); }
+      });
       td.appendChild(inp); tr.appendChild(td);
     }
     $("gpu-rows").appendChild(tr);
@@ -607,8 +677,8 @@ function update() {
   document.querySelectorAll("#form input").forEach(i => i.removeAttribute("aria-invalid"));
   const err = validate(s);
   if (err) {
-    $("error").textContent = err.msg; $("error").hidden = false;
-    const id = Object.keys(NUM_FIELDS).find(k => NUM_FIELDS[k] === err.field); if (id) $(id).setAttribute("aria-invalid", "true");
+    $("error").textContent = sentence(err.msg); $("error").hidden = false;
+    $(err.input).setAttribute("aria-invalid", "true");
     return;
   }
   $("error").hidden = true;

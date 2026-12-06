@@ -21,8 +21,8 @@ from dataclasses import dataclass, field, replace
 import pytest
 
 from sizing import memory, perf, plan
-from sizing.catalog import BYTES_PER_PARAM, KV_BYTES, QUANT_OVERHEAD, ROOT, GPU, Model, Scenario, load_gpus, load_models, \
-    load_scenario, validate
+from sizing.catalog import BYTES_PER_PARAM, ECONOMICS_LIMITS, KV_BYTES, QUANT_OVERHEAD, ROOT, SCENARIO_LIMITS, GPU, Model, \
+    Scenario, load_gpus, load_models, load_scenario, validate
 from sizing.cli import SORT_KEYS, sort_rows
 from sizing.cost import HOURS_PER_YEAR, estimate
 from sizing.plan import Plan, best_plan
@@ -146,17 +146,22 @@ def _log_uniform(rnd: random.Random, lo: float, hi: float) -> float:
     return math.exp(rnd.uniform(math.log(lo), math.log(hi)))
 
 
+def _lo(name: str) -> float:
+    """Нижняя граница поля из таблицы проверки ввода, чтобы генератор не выходил за допустимые значения."""
+    return (SCENARIO_LIMITS.get(name) or ECONOMICS_LIMITS[name]).min
+
+
 def _random_case(rnd: random.Random, i: int) -> Case:
     sc = {
         "model": rnd.choice(sorted(MODELS)), "quant": rnd.choice(sorted(BYTES_PER_PARAM)), "kv_dtype": rnd.choice(sorted(KV_BYTES)),
         "users": round(_log_uniform(rnd, 1, 100000)), "requests_per_user_per_day": _sig(_log_uniform(rnd, 0.1, 50)),
-        "llm_calls_per_request": _sig(rnd.uniform(1, 20)), "peak_hour_share": _sig(rnd.uniform(0.02, 1)),
+        "llm_calls_per_request": _sig(rnd.uniform(1, 20)), "peak_hour_share": _sig(rnd.uniform(_lo("peak_hour_share"), 1)),
         "avg_prompt_tokens": round(_log_uniform(rnd, 50, 200000)), "avg_output_tokens": round(_log_uniform(rnd, 10, 8000)),
         "target_ttft_s": _sig(_log_uniform(rnd, 0.2, 120)), "target_tpot_ms": _sig(_log_uniform(rnd, 10, 1000)),
         "ha": rnd.random() < 0.5, "always_on": rnd.random() < 0.5, "working_days_per_month": rnd.randint(1, 31),
         "prefix_cache_hit": 0.0 if rnd.random() < 0.5 else _sig(rnd.uniform(0, 0.99), 2),
         "kv_kb_per_token": 0.0 if rnd.random() < 0.8 else _sig(_log_uniform(rnd, 10, 800)),
-        "target_utilization": _sig(rnd.uniform(0.1, 1), 2),
+        "target_utilization": _sig(rnd.uniform(_lo("target_utilization"), 1), 2),
         "api_usd_per_m_input": _sig(_log_uniform(rnd, 0.05, 15)), "api_usd_per_m_output": _sig(_log_uniform(rnd, 0.1, 60)),
     }
     sc["api_usd_per_m_cached"] = None if rnd.random() < 0.5 else _sig(sc["api_usd_per_m_input"] * rnd.random())
@@ -207,7 +212,7 @@ def _web_payload(case: Case) -> dict:
         "maint": econ["maintenance_share_per_year"] * 100, "disc": econ["discount_rate"] * 100,
         "memEff": eff["memory"] * 100, "cmpEff": eff["compute"] * 100, "util": sc.target_utilization * 100,
         "prefixPct": sc.prefix_cache_hit * 100, "resDisc": econ["reserved_discount"] * 100, "infraPct": econ["infra_share"] * 100,
-        "apiCached": sc.api_usd_per_m_cached,
+        "kwh": econ["electricity_usd_per_kwh"], "apiCached": sc.api_usd_per_m_cached,
     }
     web_econ = {
         "years": econ["years"], "kwh": econ["electricity_usd_per_kwh"], "pue": econ["pue"], "serverOverhead": econ["server_power_overhead"],
@@ -217,6 +222,7 @@ def _web_payload(case: Case) -> dict:
         "apiOut": sc.api_usd_per_m_output if sc.api_usd_per_m_output is not None else econ["api_usd_per_m_output"],
         "apiCached": sc.api_usd_per_m_cached,
     }
+    s["apiIn"], s["apiOut"] = web_econ["apiIn"], web_econ["apiOut"]
     prices = {n: {PRICE_FIELDS[k]: v for k, v in p.items()} for n, p in case.prices.items()}
     return {"id": case.id, "s": s, "econ": web_econ, "assume": {"memEff": eff["memory"], "cmpEff": eff["compute"],
             "util": sc.target_utilization}, "prices": prices}

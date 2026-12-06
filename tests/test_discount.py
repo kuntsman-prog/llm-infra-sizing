@@ -66,7 +66,13 @@ def test_cli_without_rate_prints_no_discount_line(capsys):
     assert "$97K за 3 года" in out
 
 
-@pytest.mark.parametrize("rate", ["1.5", "1", "-0.1"])
+def test_cli_accepts_rate_of_100_percent(capsys):
+    # 100% в год крайнее, но допустимое значение: множитель приведения при нём не ведёт себя особо
+    assert main(ASSISTANT_CALC + ["--discount-rate", "1"]) == 0
+    assert "Ставка дисконтирования: 100% в год" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("rate", ["1.5", "1.01", "-0.1"])
 def test_cli_rejects_bad_rate(capsys, rate):
     assert main(ASSISTANT_CALC + ["--discount-rate", rate]) == 2
     assert "ставка дисконтирования" in capsys.readouterr().out

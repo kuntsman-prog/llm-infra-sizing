@@ -25,11 +25,22 @@ def money(x: float) -> str:
     return f"${x / 1e3:.0f}K"
 
 
-def cmd_scenario(path: Path, only: list[str] | None) -> int:
-    return report(load_scenario(path), only)
+# Ключи сортировки таблицы: (план, стоимость) -> значение; меньше — выше в таблице.
+SORT_KEYS = {
+    "own": lambda p, c: c.onprem_total,
+    "cloud": lambda p, c: c.cloud_total,
+    "gpus": lambda p, c: p.total_gpus,
+    "ttft": lambda p, c: p.ttft_s,
+}
+SORT_HELP = ("порядок строк таблицы: own — стоимость своего оборудования, cloud — стоимость облака, "
+             "gpus — число GPU, ttft — время до первого токена (по умолчанию own)")
 
 
-def report(sc, only: list[str] | None = None, econ_override: dict | None = None) -> int:
+def cmd_scenario(path: Path, only: list[str] | None, sort: str = "own") -> int:
+    return report(load_scenario(path), only, sort=sort)
+
+
+def report(sc, only: list[str] | None = None, econ_override: dict | None = None, sort: str = "own") -> int:
     models = load_models()
     gpus, econ = load_gpus()
     econ.update(econ_override or {})
@@ -52,15 +63,21 @@ def report(sc, only: list[str] | None = None, econ_override: dict | None = None)
     header = f"{'GPU':<13}{'TP':>3}{'реплик':>8}{'GPU':>5}{'батч':>6}{'TTFT, с':>9}{'мс/ток':>8}   {'своё 3 г':>9}{'облако 3 г':>12}{'API 3 г':>9}   {'$/1М ток. своё':>15}"
     print(header)
     print("-" * len(header))
-    feasible = []
-    small_batch = False
+    rows, rejected = [], []
     for name in names:
         g = gpus[name]
         p = best_plan(sc, m, g)
-        if not p.feasible:
-            print(f"{name:<13}  не подходит: {p.reasons[-1] if p.reasons else ''}")
-            continue
-        c = estimate(sc, g, p, econ)
+        if p.feasible:
+            rows.append((name, g, p, estimate(sc, g, p, econ)))
+        else:
+            rejected.append((name, p))
+    # Сортировка стабильная: при равенстве — дешевле своё оборудование, затем порядок из конфига.
+    key = SORT_KEYS[sort]
+    rows.sort(key=lambda r: (key(r[2], r[3]), r[3].onprem_total))
+
+    feasible = []
+    small_batch = False
+    for name, g, p, c in rows:
         if g.production:
             feasible.append((p, c))
         mark = "" if g.production else "  *стенд"
@@ -69,6 +86,8 @@ def report(sc, only: list[str] | None = None, econ_override: dict | None = None)
             small_batch = True
         print(f"{name:<13}{p.tp:>3}{p.replicas:>8}{p.total_gpus:>5}{p.batch:>6}{p.ttft_s:>9.2f}{p.tpot_ms:>8.0f}   "
               f"{money(c.onprem_total):>9}{money(c.cloud_total):>12}{money(c.api_total):>9}   {c.per_m_tokens(c.onprem_total):>15.3f}{mark}")
+    for name, p in rejected:
+        print(f"{name:<13}  не подходит: {p.reasons[-1] if p.reasons else ''}")
 
     if any(not gpus[n].production for n in names):
         print("* только для стендов и пилотов, в рекомендации не участвует")
@@ -95,6 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("scenario")
     s.add_argument("path", type=Path)
     s.add_argument("--gpu", action="append")
+    s.add_argument("--sort", default="own", choices=list(SORT_KEYS), help=SORT_HELP)
     sub.add_parser("ask", help="ввод параметров по вопросам")
     c = sub.add_parser("calc", help="расчёт с параметрами в командной строке", add_help=False,
                        description="Расчёт конфигурации GPU и стоимости. Не указанные параметры берутся по умолчанию.")
@@ -122,6 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--reserved-discount", type=float, help="скидка за резерв, доля от 0 до 1 (по умолчанию из config/gpus.yaml)")
     c.add_argument("--infra-share", type=float, help="сеть, СХД и размещение как доля стоимости оборудования, например 0.15")
     c.add_argument("--gpu", action="append", help="ограничить список GPU; можно указать несколько раз")
+    c.add_argument("--sort", default="own", choices=list(SORT_KEYS), help=SORT_HELP)
     k = sub.add_parser("kv")
     k.add_argument("model")
     k.add_argument("--context", type=int, required=True)
@@ -132,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
 
     if a.cmd == "scenario":
-        return cmd_scenario(a.path, a.gpu)
+        return cmd_scenario(a.path, a.gpu, a.sort)
     if a.cmd == "ask":
         from .interactive import run
         return run()
@@ -153,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
             econ_override["reserved_discount"] = a.reserved_discount
         if a.infra_share is not None:
             econ_override["infra_share"] = a.infra_share
-        return report(sc, a.gpu, econ_override)
+        return report(sc, a.gpu, econ_override, sort=a.sort)
     if a.cmd == "kv":
         m = load_models()[a.model]
         per_tok = kv_bytes_per_token(m, a.kv_dtype)

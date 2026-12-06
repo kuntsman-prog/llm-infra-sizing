@@ -11,7 +11,7 @@ Console output and scenario descriptions are in Russian.
 
 ## Web version
 
-`docs/index.html` is the same calculator as a single page that runs in the browser: pick a preset scenario or enter your own load, and the GPU table, latency and three-year cost recalculate on every change. GPU prices and engineering assumptions (PUE, maintenance, discount rate, engine efficiency, target utilization) are editable on the page, and the table can be reduced to business columns. The page is in Russian and needs no server.
+`docs/index.html` is the same calculator as a single page that runs in the browser: pick a preset scenario or enter your own load, and the GPU table, latency and three-year cost recalculate on every change. GPU prices and engineering assumptions (PUE, maintenance, discount rate, engine efficiency, target utilization) are editable on the page; the table can be reduced to business columns and sorted the same way as the CLI `--sort` flag. The page is in Russian and needs no server.
 
 To publish it on GitHub Pages: Settings → Pages → Build and deployment → Deploy from a branch → `main`, folder `/docs`. A user guide for business stakeholders explaining every field with examples (in Russian): [GUIDE.ru.md](GUIDE.ru.md). The page will be available at `https://kuntsman-prog.github.io/llm-infra-sizing/`. It reproduces the Python calculation exactly for the three bundled scenarios.
 

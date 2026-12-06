@@ -11,6 +11,7 @@ import pytest
 from dataclasses import replace
 
 from sizing.catalog import ROOT, load_gpus, load_models, load_scenario
+from sizing.cli import SORT_KEYS, sort_rows
 from sizing.cost import estimate
 from sizing.plan import best_plan
 
@@ -53,21 +54,30 @@ def test_web_matches_python(path, variant):
     }
     res = subprocess.run([NODE, str(ROOT / "tests" / "web_engine.js")], input=json.dumps(payload),
                          capture_output=True, text=True, check=True, encoding="utf-8")
-    web = json.loads(res.stdout)
+    out = json.loads(res.stdout)
+    web = out["rows"]
     models = load_models()
     gpus, econ = load_gpus()
     econ.update(econ_over)
     assert set(web) == set(gpus), "списки GPU в веб-версии и в config/gpus.yaml различаются"
+    fits, rejected = [], []
     for name, g in gpus.items():
         p = best_plan(sc, models[sc.model], g)
         w = web[name]
         if not p.feasible:
             assert w is None, f"{name}: Python не нашёл варианта, а веб-версия нашла"
+            rejected.append(name)
             continue
         assert w is not None, f"{name}: веб-версия не нашла варианта, а Python нашёл"
         c = estimate(sc, g, p, econ)
+        fits.append((name, g, p, c))
         assert (w["tp"], w["batch"], w["replicas"], w["gpus"]) == (p.tp, p.batch, p.replicas, p.total_gpus), name
         assert w["ttft"] == pytest.approx(p.ttft_s, rel=1e-9), name
         assert w["tpot_ms"] == pytest.approx(p.tpot_ms, rel=1e-9), name
         for key, val in (("own", c.onprem_total), ("cloud", c.cloud_total), ("api", c.api_total)):
             assert w[key] == pytest.approx(val, rel=1e-9), f"{name}: {key}"
+    # Таблица на странице сортируется так же, как флаг --sort в командной строке
+    assert set(out["order"]) == set(SORT_KEYS), "ключи сортировки в веб-версии и в sizing/cli.py различаются"
+    for key in SORT_KEYS:
+        expected = [r[0] for r in sort_rows(fits, key)] + rejected
+        assert out["order"][key] == expected, f"порядок строк по {key}"

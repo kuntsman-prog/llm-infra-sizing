@@ -15,7 +15,9 @@ Console output and scenario descriptions are in Russian.
 
 `docs/index.html` is the same calculator as a single page that runs in the browser: pick a preset scenario or enter your own load, and the GPU table, latency and three-year cost recalculate on every change. GPU prices and engineering assumptions (PUE, maintenance, discount rate, engine efficiency, target utilization) are editable on the page; the table can be reduced to business columns and sorted the same way as the CLI `--sort` flag. The page is in Russian and needs no server.
 
-To publish it on GitHub Pages: Settings → Pages → Build and deployment → Deploy from a branch → `main`, folder `/docs`. A user guide for business stakeholders explaining every field with examples (in Russian): [GUIDE.ru.md](GUIDE.ru.md). The page will be available at `https://kuntsman-prog.github.io/llm-infra-sizing/`. It reproduces the Python calculation exactly for the three bundled scenarios.
+The page is published on GitHub Pages from the `/docs` folder of `main`: https://kuntsman-prog.github.io/llm-infra-sizing/. To publish a fork: Settings → Pages → Build and deployment → Deploy from a branch → `main`, folder `/docs`. A user guide for business stakeholders explaining every field with examples (in Russian): [GUIDE.ru.md](GUIDE.ru.md).
+
+The page reimplements the engine in JavaScript, and `tests/test_web_parity.py` checks that it gives the same results as Python on several hundred cases: every model with every quantization and KV-cache type, each parameter alone at non-default and extreme values on all three bundled scenarios, and 400 random parameter sets. For each case it compares every GPU's plan and costs and the row order for every sort key; the model, GPU and economics catalogs and the calculation constants are compared field by field.
 
 ## Quick start
 
@@ -55,16 +57,16 @@ The model and GPU catalogs (`config/models.yaml`, `config/gpus.yaml`) are checke
 ```
 Memory: weights 17.1 GB; KV cache 256 KB per token, 0.88 GB per 3,350-token request
 
-GPU           TP replicas GPUs batch TTFT,s ms/tok    own 3y   cloud 3y   API 3y
-rtx-pro-6000   1        5    5    48   1.89     59      $97K      $289K     $48K
-l40s           2        4    8    46   1.34     60     $142K      $252K     $48K
-b200           1        2    2   163   0.46     33     $143K      $310K     $48K
-b300           1        2    2   253   0.47     47     $158K      $352K     $48K
-h100-sxm       1        3    3    60   0.99     33     $161K      $237K     $48K
-rtx-4090       8        3   24   163   1.66     59     $177K      $315K     $48K   *lab only
-h200           1        3    3   123   1.13     41     $181K      $315K     $48K
-l4             8        5   40    35   1.62     59     $252K      $631K     $48K
-a100-80gb      4        3   12   288   1.09     60     $358K      $568K     $48K
+GPU           TP replicas GPUs batch TTFT,s ms/tok    own 3y   cloud 3y   API 3y   $/1M tok own
+rtx-pro-6000   1        5    5    48   1.89     59      $97K      $289K     $48K          1.218
+l40s           2        4    8    46   1.34     60     $142K      $252K     $48K          1.790
+b200           1        2    2   163   0.46     33     $143K      $310K     $48K          1.792
+b300           1        2    2   253   0.47     47     $158K      $352K     $48K          1.987
+h100-sxm       1        3    3    60   0.99     33     $161K      $237K     $48K          2.028
+rtx-4090       8        3   24   163   1.66     59     $177K      $315K     $48K          2.228  *lab only
+h200           1        3    3   123   1.13     41     $181K      $315K     $48K          2.273
+l4             8        5   40    35   1.62     59     $252K      $631K     $48K          3.168
+a100-80gb      4        3   12   288   1.09     60     $358K      $568K     $48K          4.496
 ```
 
 What the calculation shows:
@@ -104,12 +106,12 @@ GPU, rental and API prices in `config/gpus.yaml` and the scenarios are **indicat
 
 ```
 sizing/
-  catalog.py   models, GPUs, scenarios
+  catalog.py   models, GPUs, scenarios; input and catalog validation rules
   memory.py    weight and KV cache memory
   perf.py      roofline estimate of decode and prefill, MoE
   plan.py      choosing TP, batch, replicas
   cost.py      owned hardware, cloud, API
-  cli.py       command line: ask, calc, scenario, kv
+  cli.py       command line: ask, calc, scenario, kv, models, gpus
   interactive.py  step-by-step parameter input
 config/models.yaml      model parameters
 config/gpus.yaml        GPU specs and economics
@@ -117,5 +119,14 @@ config/scenarios/       load scenarios
 docs/index.html         web version of the calculator (GitHub Pages)
 GUIDE.ru.md             calculator user guide (Russian)
 AI_PLATFORM_ARCHITECTURE.md   reference AI platform architecture (English, Russian in .ru.md)
-tests/                  automated tests; test_control.py: a worked example checked step by step; test_web_parity.py: the web version matches Python (needs Node.js, skipped otherwise)
+tests/                  automated tests:
+  test_control.py              a worked example checked step by step (mirrors GUIDE.ru.md)
+  test_web_parity.py           the web version matches Python in every result and in its catalogs
+  test_validation.py           the same input rules in Python and on the page
+  test_catalog_validation.py   checks of the model and GPU catalogs
+  test_sizing.py, test_discount.py, test_sort.py   calculation, discounting, row order
+  test_style.py                text rules of the repository
+  web_engine.js                runs the page's engine in Node.js for the tests
+  page tests need Node.js and are skipped without it; with REQUIRE_NODE=1 they fail instead
+.github/workflows/tests.yml   CI: the tests on Python 3.11 and 3.12 with Node.js
 ```

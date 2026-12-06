@@ -15,7 +15,7 @@ import math
 from dataclasses import dataclass, field, replace
 
 from .catalog import KV_BYTES, GPU, Model, Scenario
-from .memory import kv_capacity_gb, kv_gb_per_sequence, weights_gb
+from .memory import kv_capacity_gb, kv_gb_per_sequence, round_half_up, weights_gb
 from .perf import prefill_s, tpot_s
 
 TP_OPTIONS = (1, 2, 4, 8)
@@ -45,7 +45,7 @@ class Plan:
 def effective_model(sc: Scenario, model: Model) -> Model:
     """Модель с KV-кэшем на токен, заданным в сценарии вручную (MLA, сжатое внимание)."""
     if sc.kv_kb_per_token > 0:
-        return replace(model, kv_bytes_per_token_fp16=round(sc.kv_kb_per_token * 1024 * 2 / KV_BYTES[sc.kv_dtype]))
+        return replace(model, kv_bytes_per_token_fp16=round_half_up(sc.kv_kb_per_token * 1024 * 2 / KV_BYTES[sc.kv_dtype]))
     return model
 
 

@@ -137,3 +137,20 @@ def test_prefill_has_weight_read_floor_for_moe_short_prompt():
     assert short >= floor * 0.999          # короткий промпт: упирается в чтение всех весов
     long = prefill_s(m, g, "fp16", 1, 12000)
     assert long > floor                    # длинный: упирается в вычисления по активным параметрам
+
+
+@pytest.mark.parametrize("x,expected", [(11878.5, 11879), (4925.5, 4926), (2.5, 3), (2.4999, 2), (7.0, 7)])
+def test_round_half_up_matches_web_math_round(x, expected):
+    # Math.round в веб-версии округляет половину вверх; встроенный round() дал бы 11878 и 2
+    from sizing.memory import round_half_up
+    assert round_half_up(x) == expected
+
+
+def test_manual_kv_with_fp8_rounds_half_up():
+    # 11,6 КБ на токен: 11,6 × 1024 × 2 = 23 756,8 -> 23 757 байт в FP16; в FP8 половина: 11 878,5 -> 11 879,
+    # как на странице (встроенный round() давал 11 878)
+    from sizing.plan import effective_model
+    sc = replace(load_scenario(ROOT / "config" / "scenarios" / "documents.yaml"), model="glm-5.2", kv_dtype="fp8", kv_kb_per_token=11.6)
+    m = effective_model(sc, M["glm-5.2"])
+    assert m.kv_bytes_per_token_fp16 == 23757
+    assert kv_bytes_per_token(m, "fp8") == 11879

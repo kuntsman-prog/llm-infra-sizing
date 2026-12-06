@@ -36,6 +36,13 @@ SORT_HELP = ("порядок строк таблицы: own — стоимост
              "gpus — число GPU, ttft — время до первого токена (по умолчанию own)")
 
 
+def sort_rows(rows: list, sort: str = "own") -> list:
+    """Строки (имя, GPU, план, стоимость) по ключу sort; при равенстве дешевле своё оборудование,
+    затем порядок из конфига (сортировка стабильная). Так же сортирует веб-версия (sortRows)."""
+    key = SORT_KEYS[sort]
+    return sorted(rows, key=lambda r: (key(r[2], r[3]), r[3].onprem_total))
+
+
 def cmd_scenario(path: Path, only: list[str] | None, sort: str = "own") -> int:
     return report(load_scenario(path), only, sort=sort)
 
@@ -71,9 +78,7 @@ def report(sc, only: list[str] | None = None, econ_override: dict | None = None,
             rows.append((name, g, p, estimate(sc, g, p, econ)))
         else:
             rejected.append((name, p))
-    # Сортировка стабильная: при равенстве — дешевле своё оборудование, затем порядок из конфига.
-    key = SORT_KEYS[sort]
-    rows.sort(key=lambda r: (key(r[2], r[3]), r[3].onprem_total))
+    rows = sort_rows(rows, sort)
 
     feasible = []
     small_batch = False

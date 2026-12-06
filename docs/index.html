@@ -116,6 +116,9 @@ details.panel input { width: 90px; text-align: right; }
 th[title] { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
 .tablehead { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 0 18px 6px; }
 .tablehead h3 { padding: 0; margin: 0; }
+.tabletools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+label.inline { display: flex; align-items: center; gap: 6px; }
+label.inline select { width: auto; }
 .seg { display: inline-flex; }
 .seg button { border-radius: 0; }
 .seg button:first-child { border-radius: 5px 0 0 5px; }
@@ -246,7 +249,17 @@ details.adv summary { cursor: pointer; font: 600 13px var(--font-display); lette
 
     <div class="panel tablewrap">
       <div class="tablehead"><h3>Подбор по каждому GPU</h3>
-        <div class="seg" role="group" aria-label="Какие колонки показать"><button type="button" id="view-all" aria-pressed="true">Все колонки</button><button type="button" id="view-biz" aria-pressed="false">Для бизнеса</button></div>
+        <div class="tabletools">
+          <label class="inline" for="sort">Сортировать по
+            <select id="sort">
+              <option value="own">стоимости своего оборудования</option>
+              <option value="cloud">стоимости облака</option>
+              <option value="gpus">числу GPU</option>
+              <option value="ttft">времени до первого токена</option>
+            </select>
+          </label>
+          <div class="seg" role="group" aria-label="Какие колонки показать"><button type="button" id="view-all" aria-pressed="true">Все колонки</button><button type="button" id="view-biz" aria-pressed="false">Для бизнеса</button></div>
+        </div>
       </div>
       <div class="scroll">
         <table>
@@ -517,6 +530,14 @@ function compute(s, models, gpus, econ) {
   const bestCloud = prod.length ? prod.reduce((a, r) => r.c.cloud < a.c.cloud ? r : a) : null;
   return { m, rows, bestOwn, bestCloud, apiTotal };
 }
+// Порядок строк таблицы, как у флага --sort в sizing/cli.py: по возрастанию ключа, при равенстве дешевле своё
+// оборудование, затем порядок каталога; GPU, которые не укладываются в цели, в конце в порядке каталога.
+const SORT_KEYS = { own: r => r.c.own, cloud: r => r.c.cloud, gpus: r => r.p.totalGpus, ttft: r => r.p.ttft };
+function sortRows(rows, sort = "own") {
+  const key = SORT_KEYS[sort] || SORT_KEYS.own;
+  const ok = rows.filter(r => r.p.feasible).sort((a, b) => key(a) - key(b) || a.c.own - b.c.own);
+  return [...ok, ...rows.filter(r => !r.p.feasible)];
+}
 // ENGINE END
 
 const PRESETS = {
@@ -633,7 +654,8 @@ function update() {
     `<div class="bar"><span>${label}</span><div class="track"><div class="fill" style="width:${(val / max * 100).toFixed(1)}%;background:${color}"></div></div><span class="val">${fmtMoney(val)}</span></div>`).join("");
 
   let anyStand = false, anySmall = false;
-  $("rows").innerHTML = r.rows.map(({ name, g, p, c }) => {
+  const rows = sortRows(r.rows, $("sort").value);
+  $("rows").innerHTML = rows.map(({ name, g, p, c }) => {
     if (!p.feasible) return `<tr><td class="name">${name}<span class="pill bad" title="Цели по скорости недостижимы даже при делении модели на 8 карт">не подходит</span></td><td class="reason" colspan="${bizView ? 5 : 10}">${p.reasons[p.reasons.length - 1] || ""}</td></tr>`;
     const tags = [];
     if (!g.production) { tags.push('<span class="pill warn" title="Потребительская карта: лицензия драйвера не разрешает размещение в ЦОД. Показана для сравнения, в рекомендации не участвует">стенд</span>'); anyStand = true; }
@@ -650,7 +672,7 @@ function update() {
   report.push("Оценка ±30–50%; перед закупкой нужен нагрузочный тест на vLLM.");
   const num = x => String(Math.round(x)), dec = (x, n) => x.toFixed(n).replace(".", ",");
   lastCsv = [["GPU", "Статус", "TP", "Копий модели", "GPU всего", "Серверов", "Батч", "TTFT, с", "мс/токен", `Своё за ${Y}, $`, `Облако за ${Y}, $`, `API за ${Y}, $`, "$ за 1М токенов, своё"].join("\t"),
-    ...r.rows.map(({ name, g, p, c }) => p.feasible
+    ...rows.map(({ name, g, p, c }) => p.feasible
       ? [name, g.production ? "ЦОД" : "стенд", p.tp, p.replicas, p.totalGpus, p.nodes, p.batch, dec(p.ttft, 2), num(p.tpotMs), num(c.own), num(c.cloud), num(r.apiTotal), dec(c.own / c.tokensM, 3)].join("\t")
       : [name, "не подходит: " + (p.reasons[p.reasons.length - 1] || "")].join("\t"))].join("\n");
   lastReport = report.join("\n");
@@ -678,6 +700,7 @@ function setView(biz) {
 }
 $("view-all").addEventListener("click", () => setView(false));
 $("view-biz").addEventListener("click", () => setView(true));
+$("sort").addEventListener("change", update);
 $("copy-csv").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(lastCsv); $("copy-status").textContent = "Таблица скопирована: вставьте её в Excel или Google Таблицы."; }
   catch { $("copy-status").textContent = "Браузер не дал доступ к буферу обмена."; }

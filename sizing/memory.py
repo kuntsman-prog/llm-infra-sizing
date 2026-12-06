@@ -8,6 +8,8 @@ Grouped-query attention (KV heads меньше, чем attention heads) сокр
 """
 from __future__ import annotations
 
+import math
+
 from .catalog import BYTES_PER_PARAM, KV_BYTES, QUANT_OVERHEAD, Model
 
 GB = 1e9
@@ -19,9 +21,18 @@ def weights_gb(model: Model, quant: str) -> float:
     return model.params_b * BYTES_PER_PARAM[quant] * QUANT_OVERHEAD.get(quant, 1.0)
 
 
+def round_half_up(x: float) -> int:
+    """Округление половины вверх, как Math.round в веб-версии.
+
+    Встроенный round() округляет половину к чётному (round(11878.5) = 11878), а Math.round вверх (11879),
+    поэтому Python и страница расходились на 1 байт KV-кэша на токен.
+    """
+    return math.floor(x + 0.5)
+
+
 def kv_bytes_per_token(model: Model, kv_dtype: str) -> int:
     if model.kv_bytes_per_token_fp16:   # MLA и сжатое внимание: размер задан явно
-        return round(model.kv_bytes_per_token_fp16 * KV_BYTES[kv_dtype] / 2)
+        return round_half_up(model.kv_bytes_per_token_fp16 * KV_BYTES[kv_dtype] / 2)
     return 2 * model.layers * model.kv_heads * model.head_dim * KV_BYTES[kv_dtype]
 
 

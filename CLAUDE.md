@@ -41,6 +41,7 @@ Things that span files:
 
 **Web version (`docs/index.html`)** is a single self-contained page (served by GitHub Pages from `/docs`) that reimplements the whole engine in JavaScript between the `// ENGINE START` and `// ENGINE END` markers, with its **own hard-coded copies** of `MODELS`, `GPUS`, `ECON` and `ASSUME`. It does not read the YAML. Consequences:
 - Any change to formulas, catalog entries, economics defaults or sort rules must be made in both Python and the page.
+- Rounding must match too: Python's built-in `round()` rounds halves to even, JavaScript's `Math.round()` rounds them up. Use `memory.round_half_up` in calculation code.
 - `tests/web_engine.js` extracts the engine block, runs it in Node on a JSON scenario and returns per-GPU results plus row order for every sort key; `tests/test_web_parity.py` asserts that these match Python (`best_plan`, `estimate`, `sort_rows`) on all bundled scenarios and several variants. Code needed by the test has to stay inside the engine markers and be returned from the `new Function(...)` in `web_engine.js`.
 - The page lets the user edit values that Python keeps as module constants or YAML (engine efficiency, target utilization, GPU prices, economics). Parity is checked only at defaults, except for the variants listed in `test_web_parity.py`.
 

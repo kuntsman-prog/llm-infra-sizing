@@ -193,15 +193,20 @@ def test_form_attributes_match_limits():
         if attrs is None:
             diffs.append(f"{n}: в форме нет поля {i}")
             continue
-        # Атрибут совпадает с границей правила, в том числе строгой: атрибуты не включают и не исключают границу,
-        # они задают стрелки поля, а отклоняет значение проверка в validate()
-        for attr, bound in (("min", lim["min"]), ("max", lim["max"])):
+        # Атрибуты задают стрелки поля, а отклоняет значение проверка в validate().
+        # max: стрелки не должны выводить за правило. Включительная граница: max равен ей; строгая: max
+        # строго меньше её (последнее допустимое значение). min: равен границе правила.
+        for attr, bound, inclusive in (("min", lim["min"], lim["minIn"]), ("max", lim["max"], lim["maxIn"])):
             html = float(attrs[attr]) if attr in attrs else None
             want = bound * lim["scale"]
+            same = html is not None and math.isclose(html, want, rel_tol=1e-12, abs_tol=1e-12)
             if not math.isfinite(bound):
                 if html is not None:
                     diffs.append(f"{i}: {attr}={attrs[attr]}, а в правиле границы нет")
-            elif html is None or not math.isclose(html, want, rel_tol=1e-12, abs_tol=1e-12):
+            elif attr == "max" and not inclusive:
+                if html is None or not html < want:
+                    diffs.append(f"{i}: max={attrs.get(attr)}, а значения от {want:g} правило не допускает")
+            elif not same:
                 diffs.append(f"{i}: {attr}={attrs.get(attr)}, по правилу {want:g}")
         if lim["integer"] != (attrs.get("step") == "1"):
             diffs.append(f"{i}: step={attrs.get('step')}, а поле {'целое' if lim['integer'] else 'дробное'}")
@@ -271,7 +276,9 @@ def test_page_presets_and_defaults_pass():
     (["--users", "0"], "--users", ["число пользователей", "получено 0", "целое число не меньше 1"]),
     (["--reserved-discount", "1.5"], "--reserved-discount", ["скидка за резерв в облаке", "получено 1,5", "от 0 до 0,9"]),
     (["--api-in", "-5"], "--api-in", ["цена API за 1М входных токенов", "получено -5", "не меньше 0"]),
-    (["--discount-rate", "1"], "--discount-rate", ["ставка дисконтирования", "получено 1", "не включая 1"]),
+    (["--discount-rate", "1.5"], "--discount-rate", ["ставка дисконтирования", "получено 1,5", "от 0 до 1"]),
+    (["--prefix-cache", "1"], "--prefix-cache", ["доля промпта из кэша префиксов", "получено 1", "от 0 до 0,99",
+                                                  "весь промпт из кэша не берётся"]),
 ])
 def test_calc_error_names_flag_value_and_range(capsys, args, flag, parts):
     assert main(["calc"] + args) == 2

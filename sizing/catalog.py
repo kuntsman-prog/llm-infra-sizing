@@ -134,7 +134,8 @@ SCENARIO_LIMITS = {
     "working_days_per_month": Limit("рабочих дней в месяц", min=1, max=31, integer=True),
     "avg_prompt_tokens": Limit("длина промпта, токенов", min=1, integer=True),
     "avg_output_tokens": Limit("длина ответа, токенов", min=1, integer=True),
-    "prefix_cache_hit": Limit("доля промпта из кэша префиксов", min=0, max=1, max_inclusive=False),
+    "prefix_cache_hit": Limit("доля промпта из кэша префиксов", min=0, max=0.99,
+                              hint="в каждом запросе есть новый текст, весь промпт из кэша не берётся"),
     "kv_kb_per_token": Limit("KV-кэш на токен, КБ", min=0, hint="0: по формуле модели"),
     "target_ttft_s": Limit("время до первого токена, с", min=0, min_inclusive=False),
     "target_tpot_ms": Limit("время на токен, мс", min=0, min_inclusive=False),
@@ -155,7 +156,7 @@ ECONOMICS_LIMITS = {
     "maintenance_share_per_year": Limit("обслуживание, доля стоимости оборудования в год", min=0),
     "infra_share": Limit("сеть, СХД и размещение, доля стоимости оборудования", min=0),
     "reserved_discount": Limit("скидка за резерв в облаке", min=0, max=0.9),
-    "discount_rate": Limit("ставка дисконтирования", min=0, max=1, max_inclusive=False),
+    "discount_rate": Limit("ставка дисконтирования", min=0, max=1),
     "api_usd_per_m_input": SCENARIO_LIMITS["api_usd_per_m_input"],
     "api_usd_per_m_output": SCENARIO_LIMITS["api_usd_per_m_output"],
 }
@@ -197,7 +198,7 @@ def describe_range(lim: Limit) -> str:
     elif lim.min_inclusive and lim.max_inclusive:
         text = f"от {lo} до {hi}"
     elif lim.min_inclusive:
-        text = f"от {lo} до {hi}, не включая {hi}"
+        text = f"не меньше {lo} и меньше {hi}"
     elif lim.max_inclusive:
         text = f"больше {lo} и не больше {hi}"
     else:

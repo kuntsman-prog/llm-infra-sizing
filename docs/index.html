@@ -178,7 +178,7 @@ details.adv summary { cursor: pointer; font: 600 13px var(--font-display); lette
       </div>
       <div class="row">
         <label for="days">Рабочих дней в месяц<input id="days" type="number" min="1" max="31" step="1"></label>
-        <label for="prefix">Промпт из кэша префиксов, %<input id="prefix" type="number" min="0" max="100" step="5" value="0"></label>
+        <label for="prefix">Промпт из кэша префиксов, %<input id="prefix" type="number" min="0" max="99" step="5" value="0"></label>
       </div>
       <p class="hint"><b>Вызовы:</b> чат 1, RAG 1–2, агент 3–10 (план, вызовы инструментов, проверка). <b>Пиковый час:</b> 0.2 значит, что 20% дневных запросов приходят в самый нагруженный час; для офисного графика типично 0.15–0.25. <b>Кэш префиксов:</b> какая часть промпта повторяется между вызовами (системная инструкция, история шагов агента); у агентов 80–90%.</p>
     </fieldset>
@@ -511,7 +511,8 @@ const LIMITS = {
   working_days_per_month: { key: "days", input: "days", label: "рабочих дней в месяц", min: 1, max: 31, integer: true },
   avg_prompt_tokens: { key: "prompt", input: "prompt", label: "длина промпта, токенов", min: 1, integer: true },
   avg_output_tokens: { key: "output", input: "output", label: "длина ответа, токенов", min: 1, integer: true },
-  prefix_cache_hit: { key: "prefixPct", input: "prefix", label: "доля промпта из кэша префиксов", min: 0, max: 1, maxIn: false, scale: 100 },
+  prefix_cache_hit: { key: "prefixPct", input: "prefix", label: "доля промпта из кэша префиксов", min: 0, max: 0.99, scale: 100,
+    hint: "в каждом запросе есть новый текст, весь промпт из кэша не берётся" },
   kv_kb_per_token: { key: "kvKb", input: "kvkb", label: "KV-кэш на токен, КБ", min: 0, hint: "0: по формуле модели" },
   target_ttft_s: { key: "ttft", input: "ttft", label: "время до первого токена, с", min: 0, minIn: false },
   target_tpot_ms: { key: "tpot", input: "tpot", label: "время на токен, мс", min: 0, minIn: false },
@@ -529,7 +530,7 @@ const LIMITS = {
   maintenance_share_per_year: { key: "maint", input: "maint", label: "обслуживание, доля стоимости оборудования в год", min: 0, scale: 100 },
   infra_share: { key: "infraPct", input: "infra", label: "сеть, СХД и размещение, доля стоимости оборудования", min: 0, scale: 100 },
   reserved_discount: { key: "resDisc", input: "resdisc", label: "скидка за резерв в облаке", min: 0, max: 0.9, scale: 100 },
-  discount_rate: { key: "disc", input: "disc", label: "ставка дисконтирования", min: 0, max: 1, maxIn: false, scale: 100 },
+  discount_rate: { key: "disc", input: "disc", label: "ставка дисконтирования", min: 0, max: 1, scale: 100 },
   // только на странице
   memory_efficiency: { key: "memEff", input: "memEff", label: "эффективность памяти", min: 0.1, max: 1, scale: 100 },
   compute_efficiency: { key: "cmpEff", input: "cmpEff", label: "эффективность вычислений", min: 0.1, max: 1, scale: 100 },
@@ -555,7 +556,7 @@ function describeRange(l) {
   let text;
   if (l.max === INF) text = l.minIn ? `не меньше ${lo}` : `больше ${lo}`;
   else if (l.minIn && l.maxIn) text = `от ${lo} до ${hi}`;
-  else if (l.minIn) text = `от ${lo} до ${hi}, не включая ${hi}`;
+  else if (l.minIn) text = `не меньше ${lo} и меньше ${hi}`;
   else if (l.maxIn) text = `больше ${lo} и не больше ${hi}`;
   else text = `больше ${lo} и меньше ${hi}`;
   return (l.integer ? "целое число " : "") + text;

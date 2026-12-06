@@ -1,6 +1,7 @@
 """Каталог моделей, GPU и сценариев нагрузки."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -92,34 +93,151 @@ def load_models() -> dict[str, Model]:
 
 def load_gpus() -> tuple[dict[str, GPU], dict]:
     raw = yaml.safe_load((ROOT / "config" / "gpus.yaml").read_text(encoding="utf-8"))
-    return {k: GPU(name=k, **v) for k, v in raw["gpus"].items()}, raw["economics"]
+    econ = raw["economics"]
+    validate_economics(econ, where="config/gpus.yaml, economics")
+    return {k: GPU(name=k, **v) for k, v in raw["gpus"].items()}, econ
 
 
 def load_scenario(path: Path) -> Scenario:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return validate(Scenario(**data))
+    return validate(Scenario(**data), where=str(path))
 
 
-def validate(sc: Scenario) -> Scenario:
-    positive = {
-        "users": "число пользователей", "requests_per_user_per_day": "запросов на пользователя в день",
-        "llm_calls_per_request": "вызовов модели на запрос", "avg_prompt_tokens": "длина промпта",
-        "avg_output_tokens": "длина ответа", "target_ttft_s": "время до первого токена",
-        "target_tpot_ms": "время на токен",
-    }
-    for name, label in positive.items():
-        if getattr(sc, name) <= 0:
-            raise ValueError(f"{label} должно быть больше нуля")
-    if not 0 < sc.peak_hour_share <= 1:
-        raise ValueError("доля трафика в пиковый час должна быть от 0 до 1")
-    if not 0 < sc.target_utilization <= 1:
-        raise ValueError("целевая загрузка должна быть от 0 до 1")
-    if not 0 <= sc.prefix_cache_hit < 1:
-        raise ValueError("доля промпта из кэша префиксов должна быть от 0 до 0,99")
-    if sc.kv_kb_per_token < 0:
-        raise ValueError("KV-кэш на токен не может быть отрицательным")
+# ---------- Проверка ввода ----------
+# Ограничения записаны один раз в таблицах ниже, в единицах предметной области (доли, а не проценты).
+# Та же таблица есть в веб-версии (LIMITS в docs/index.html), тест tests/test_validation.py сверяет их
+# поле в поле и по поведению на границах. Новое числовое поле Scenario или economics без правила роняет тест.
+
+INF = float("inf")
+
+
+@dataclass(frozen=True)
+class Limit:
+    label: str                      # название поля в сообщении, со строчной буквы
+    min: float = -INF
+    max: float = INF
+    min_inclusive: bool = True
+    max_inclusive: bool = True
+    integer: bool = False
+    optional: bool = False          # None допустимо: значение берётся по умолчанию
+    min_text: str = ""              # как показать нижнюю границу, если число неудобно читать
+    hint: str = ""                  # почему граница такая, добавляется в сообщение в скобках
+
+
+SCENARIO_LIMITS = {
+    "users": Limit("число пользователей", min=1, integer=True),
+    "requests_per_user_per_day": Limit("запросов на пользователя в день", min=0, min_inclusive=False),
+    "llm_calls_per_request": Limit("вызовов модели на запрос", min=0, min_inclusive=False,
+                                   hint="среднее может быть меньше 1, если часть ответов берётся из кэша"),
+    "peak_hour_share": Limit("доля трафика в пиковый час", min=1 / 24, max=1, min_text="1/24 (около 0,0417)",
+                             hint="пиковый час не может нести меньше 1/24 дневного трафика"),
+    "working_days_per_month": Limit("рабочих дней в месяц", min=1, max=31, integer=True),
+    "avg_prompt_tokens": Limit("длина промпта, токенов", min=1, integer=True),
+    "avg_output_tokens": Limit("длина ответа, токенов", min=1, integer=True),
+    "prefix_cache_hit": Limit("доля промпта из кэша префиксов", min=0, max=1, max_inclusive=False),
+    "kv_kb_per_token": Limit("KV-кэш на токен, КБ", min=0, hint="0: по формуле модели"),
+    "target_ttft_s": Limit("время до первого токена, с", min=0, min_inclusive=False),
+    "target_tpot_ms": Limit("время на токен, мс", min=0, min_inclusive=False),
+    "target_utilization": Limit("целевая загрузка реплик в пик", min=0.1, max=1,
+                                hint="ниже 10% в пик простаивает почти вся мощность"),
+    "api_usd_per_m_input": Limit("цена API за 1М входных токенов, $", min=0, optional=True),
+    "api_usd_per_m_output": Limit("цена API за 1М выходных токенов, $", min=0, optional=True),
+    "api_usd_per_m_cached": Limit("цена API за 1М кэшированных токенов, $", min=0, optional=True),
+}
+
+ECONOMICS_LIMITS = {
+    "years": Limit("горизонт расчёта, лет", min=1, max=10, integer=True,
+                   hint="оборудование покупается один раз, его замена не учитывается"),
+    "electricity_usd_per_kwh": Limit("цена электроэнергии, $/кВт·ч", min=0),
+    "pue": Limit("PUE дата-центра", min=1, hint="вся энергия ЦОД не может быть меньше энергии оборудования"),
+    "server_power_overhead": Limit("потребление сервера к TDP GPU", min=1,
+                                   hint="сервер не потребляет меньше своих GPU"),
+    "maintenance_share_per_year": Limit("обслуживание, доля стоимости оборудования в год", min=0),
+    "infra_share": Limit("сеть, СХД и размещение, доля стоимости оборудования", min=0),
+    "reserved_discount": Limit("скидка за резерв в облаке", min=0, max=0.9),
+    "discount_rate": Limit("ставка дисконтирования", min=0, max=1, max_inclusive=False),
+    "api_usd_per_m_input": SCENARIO_LIMITS["api_usd_per_m_input"],
+    "api_usd_per_m_output": SCENARIO_LIMITS["api_usd_per_m_output"],
+}
+ECONOMICS_FLAGS = {"cloud_reserved"}   # логические поля economics: проверяются на тип, без диапазона
+
+
+class ValidationError(ValueError):
+    def __init__(self, field: str, message: str, where: str = ""):
+        self.field, self.message, self.where = field, message, where
+        place = f"поле {field}" + (f" в {where}" if where else "")
+        super().__init__(f"{message} ({place})")
+
+
+def format_number(x: float) -> str:
+    """Число для сообщения: до 12 значащих цифр без экспоненты, целое без дробной части, десятичная запятая.
+
+    Так же форматирует веб-версия (formatNumber), поэтому сообщения совпадают. Встроенные repr() и String()
+    переходят на экспоненту при разных порогах, поэтому число записывается с явным числом знаков.
+    """
+    if x == 0:
+        return "0"
+    if not math.isfinite(x):
+        return str(x)
+    x = float(f"{x:.12g}")
+    if x.is_integer() and abs(x) < 1e15:
+        return str(int(x))
+    decimals = max(0, 11 - int(f"{x:.11e}".split("e")[1]))
+    text = f"{x:.{decimals}f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text.replace(".", ",")
+
+
+def describe_range(lim: Limit) -> str:
+    lo = lim.min_text or format_number(lim.min)
+    hi = format_number(lim.max)
+    if lim.max == INF:
+        text = f"не меньше {lo}" if lim.min_inclusive else f"больше {lo}"
+    elif lim.min_inclusive and lim.max_inclusive:
+        text = f"от {lo} до {hi}"
+    elif lim.min_inclusive:
+        text = f"от {lo} до {hi}, не включая {hi}"
+    elif lim.max_inclusive:
+        text = f"больше {lo} и не больше {hi}"
+    else:
+        text = f"больше {lo} и меньше {hi}"
+    return ("целое число " if lim.integer else "") + text
+
+
+def limit_violation(lim: Limit, value) -> str | None:
+    """Сообщение об ошибке или None. Формат одинаков в Python и в веб-версии (limitViolation)."""
+    if value is None:
+        return None if lim.optional else f"{lim.label}: значение не задано; допустимо {describe_range(lim)}"
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return f"{lim.label}: получено «{value}»; ожидается число, {describe_range(lim)}"
+    ok = ((value >= lim.min if lim.min_inclusive else value > lim.min)
+          and (value <= lim.max if lim.max_inclusive else value < lim.max)
+          and (not lim.integer or float(value).is_integer()))
+    if ok:
+        return None
+    hint = f" ({lim.hint})" if lim.hint else ""
+    return f"{lim.label}: получено {format_number(value)}; допустимо {describe_range(lim)}{hint}"
+
+
+def validate(sc: Scenario, where: str = "") -> Scenario:
+    for name, lim in SCENARIO_LIMITS.items():
+        msg = limit_violation(lim, getattr(sc, name))
+        if msg:
+            raise ValidationError(name, msg, where)
     if sc.quant not in BYTES_PER_PARAM:
-        raise ValueError(f"неизвестная квантизация {sc.quant}, допустимо: {sorted(BYTES_PER_PARAM)}")
+        raise ValidationError("quant", f"квантизация весов: получено «{sc.quant}»; допустимо: {', '.join(BYTES_PER_PARAM)}", where)
     if sc.kv_dtype not in KV_BYTES:
-        raise ValueError(f"неизвестный тип KV-кэша {sc.kv_dtype}, допустимо: {sorted(KV_BYTES)}")
+        raise ValidationError("kv_dtype", f"тип KV-кэша: получено «{sc.kv_dtype}»; допустимо: {', '.join(KV_BYTES)}", where)
     return sc
+
+
+def validate_economics(econ: dict, where: str = "") -> dict:
+    for name, lim in ECONOMICS_LIMITS.items():
+        msg = limit_violation(lim, econ.get(name))
+        if msg:
+            raise ValidationError(name, msg, where)
+    for name in ECONOMICS_FLAGS:
+        if not isinstance(econ.get(name), bool):
+            raise ValidationError(name, f"{name}: получено «{econ.get(name)}»; допустимо true или false", where)
+    return econ

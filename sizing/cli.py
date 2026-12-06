@@ -25,15 +25,15 @@ def money(x: float) -> str:
     return f"${x / 1e3:.0f}K"
 
 
-# Ключи сортировки таблицы: (план, стоимость) -> значение; меньше — выше в таблице.
+# Ключи сортировки таблицы: (план, стоимость) -> значение; чем меньше значение, тем выше строка.
 SORT_KEYS = {
     "own": lambda p, c: c.onprem_total,
     "cloud": lambda p, c: c.cloud_total,
     "gpus": lambda p, c: p.total_gpus,
     "ttft": lambda p, c: p.ttft_s,
 }
-SORT_HELP = ("порядок строк таблицы: own — стоимость своего оборудования, cloud — стоимость облака, "
-             "gpus — число GPU, ttft — время до первого токена (по умолчанию own)")
+SORT_HELP = ("порядок строк таблицы: own (стоимость своего оборудования, по умолчанию), cloud (стоимость облака), "
+             "gpus (число GPU), ttft (время до первого токена)")
 
 
 def sort_rows(rows: list, sort: str = "own") -> list:

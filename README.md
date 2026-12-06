@@ -26,6 +26,7 @@ python -m sizing.cli ask                                         # enter paramet
 python -m sizing.cli calc --model qwen2.5-14b --quant fp8 --users 500 --prompt 1500 --gpu l40s --gpu h100-sxm
 python -m sizing.cli calc --help                                 # all command-line parameters
 python -m sizing.cli scenario config/scenarios/assistant.yaml   # ready-made scenario: enterprise RAG assistant
+python -m sizing.cli scenario config/scenarios/assistant.yaml --sort ttft   # same calculation, fastest first
 python -m sizing.cli scenario config/scenarios/agents.yaml      # agent platform on a 70B model
 python -m sizing.cli scenario config/scenarios/documents.yaml   # batch document review on MoE
 python -m sizing.cli kv llama-3.1-70b --context 8000 --sequences 32
@@ -36,6 +37,8 @@ python -m pytest
 
 The `ask` mode asks questions one by one: the default is shown in brackets, Enter keeps it, invalid input is asked again. At the end the parameters can be saved as a scenario and recalculated with `scenario`. A scenario can also be written in YAML by hand: model, quantization, number of users, requests per day, model calls per request, share of traffic in the peak hour, prompt and output length, target TTFT and time per output token, whether N+1 redundancy is needed.
 
+The `--sort` flag of `calc` and `scenario` sets the order of table rows: `own` by three-year cost of owned hardware (the default), `cloud` by cloud cost, `gpus` by number of GPUs, `ttft` by time to first token. Rows are sorted in ascending order; ties put the cheaper owned option first. GPUs that cannot meet the targets always come last.
+
 ## Example: enterprise RAG assistant
 
 2,000 employees, 15 requests a day, 3,000-token prompts (retrieved document chunks), 350-token answers, Qwen2.5-32B in INT4, first token within 2 s, each next token within 60 ms, N+1 redundancy.
@@ -44,15 +47,15 @@ The `ask` mode asks questions one by one: the default is shown in brackets, Ente
 Memory: weights 17.1 GB; KV cache 256 KB per token, 0.88 GB per 3,350-token request
 
 GPU           TP replicas GPUs batch TTFT,s ms/tok    own 3y   cloud 3y   API 3y
-rtx-4090       8        3   24   163   1.66     59     $177K      $315K     $48K   *lab only
-l4             8        5   40    35   1.62     59     $252K      $631K     $48K
-l40s           2        4    8    46   1.34     60     $142K      $252K     $48K
-a100-80gb      4        3   12   288   1.09     60     $358K      $568K     $48K
-h100-sxm       1        3    3    60   0.99     33     $161K      $237K     $48K
-h200           1        3    3   123   1.13     41     $181K      $315K     $48K
 rtx-pro-6000   1        5    5    48   1.89     59      $97K      $289K     $48K
+l40s           2        4    8    46   1.34     60     $142K      $252K     $48K
 b200           1        2    2   163   0.46     33     $143K      $310K     $48K
 b300           1        2    2   253   0.47     47     $158K      $352K     $48K
+h100-sxm       1        3    3    60   0.99     33     $161K      $237K     $48K
+rtx-4090       8        3   24   163   1.66     59     $177K      $315K     $48K   *lab only
+h200           1        3    3   123   1.13     41     $181K      $315K     $48K
+l4             8        5   40    35   1.62     59     $252K      $631K     $48K
+a100-80gb      4        3   12   288   1.09     60     $358K      $568K     $48K
 ```
 
 What the calculation shows:

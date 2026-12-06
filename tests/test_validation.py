@@ -18,7 +18,7 @@ from dataclasses import replace
 import pytest
 
 from sizing import perf
-from sizing.catalog import (ECONOMICS_FLAGS, ECONOMICS_LIMITS, ROOT, SCENARIO_LIMITS, Limit, Scenario, ValidationError,
+from sizing.catalog import (ECONOMICS_FLAGS, ECONOMICS_LIMITS, GPU_LIMITS, ROOT, SCENARIO_LIMITS, Limit, Scenario, ValidationError,
                             format_number, limit_violation, load_gpus, load_scenario, validate, validate_economics)
 from sizing.cli import CALC_FLAGS, main
 
@@ -29,9 +29,10 @@ SCENARIOS = sorted((ROOT / "config" / "scenarios").glob("*.yaml"))
 BASE = load_scenario(ROOT / "config" / "scenarios" / "assistant.yaml")
 _, ECON = load_gpus()
 
-# Поля страницы без пары в Python: эффективности движка (в Python это константы) и цены GPU
-# (в Python появятся вместе с проверкой каталогов)
-PAGE_ONLY = {"memory_efficiency", "compute_efficiency", "price_usd", "platform_usd_per_gpu", "cloud_usd_per_hour"}
+# Поля страницы без пары в Python: эффективности движка (в Python это константы)
+PAGE_ONLY = {"memory_efficiency", "compute_efficiency"}
+# Цены GPU: на странице их можно изменить в таблице GPU, в Python правило в GPU_LIMITS (проверка config/gpus.yaml)
+GPU_PRICES = {"price_usd", "platform_usd_per_gpu", "cloud_usd_per_hour"}
 PAGE_ONLY_BASE = {"memory_efficiency": perf.MEMORY_EFFICIENCY, "compute_efficiency": perf.COMPUTE_EFFICIENCY}
 # Цены API по умолчанию в economics: то же правило, что у цен API в сценарии; на странице одно поле на оба
 ECON_ALIASES = {"api_usd_per_m_input", "api_usd_per_m_output"}
@@ -61,12 +62,13 @@ def _web_limits() -> dict:
 
 def compare_limit_tables(web: dict) -> tuple[int, list[str]]:
     checked, diffs = 0, []
-    for n in sorted(set(PY_LIMITS) ^ (set(web) - PAGE_ONLY)):
-        diffs.append(f"{n}: правило есть только в {'Python' if n in PY_LIMITS else 'веб-версии'}")
-    for n in sorted(set(PY_LIMITS) & set(web)):
+    py_all = {**PY_LIMITS, **{n: GPU_LIMITS[n] for n in GPU_PRICES}}
+    for n in sorted(set(py_all) ^ (set(web) - PAGE_ONLY)):
+        diffs.append(f"{n}: правило есть только в {'Python' if n in py_all else 'веб-версии'}")
+    for n in sorted(set(py_all) & set(web)):
         for pk, wk in FIELD_MAP.items():
             checked += 1
-            py, w = getattr(PY_LIMITS[n], pk), web[n][wk]
+            py, w = getattr(py_all[n], pk), web[n][wk]
             if py != w:
                 diffs.append(f"{n}.{pk}: python {py!r}, web {w!r}")
     for n in sorted(ECON_ALIASES):
@@ -150,6 +152,23 @@ def test_boundaries_agree():
                 diffs.append(f"{n} = {v!r}: сообщение страницы без названия поля или процентов: {w['msg']}")
     print(f"\nПроверка на границах: проб {len(expected)} по {len(PY_LIMITS)} полям, расхождений {len(diffs)}")
     assert not diffs, "\n".join(diffs)
+
+
+@needs_node
+def test_gpu_price_boundaries_agree():
+    """Цены GPU на странице проверяются по отдельности (limitViolation), сообщения совпадают с Python."""
+    messages, expected = [], {}
+    for n in sorted(GPU_PRICES):
+        for i, v in enumerate(_probe_values(GPU_LIMITS[n])):
+            if v is None:
+                continue
+            mid = f"{n}#{i}"
+            messages.append({"id": mid, "name": n, "v": v})
+            expected[mid] = limit_violation(GPU_LIMITS[n], v)
+    got = _web(messages=messages)["messages"]
+    diffs = [f"{mid}: python {expected[mid]!r}, web {got[mid]!r}" for mid in expected if got[mid] != expected[mid]]
+    assert not diffs, "\n".join(diffs)
+    assert any(expected.values()) and not all(expected.values())
 
 
 NUMBERS = [0.1, 1 / 3, 2 / 3, 0.1 + 0.2, 1e-5, 1e-7, 123456.789, 1234567.891, 999999999999.5, 2.5, 7, 1e9, 1 / 24]

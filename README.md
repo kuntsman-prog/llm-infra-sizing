@@ -42,6 +42,8 @@ The `--sort` flag of `calc` and `scenario` sets the order of table rows: `own` b
 
 Inputs are checked by the same rules in the CLI, in scenario files, in `economics` of `config/gpus.yaml` and on the web page; an error names the field, the value received and the allowed range, for example: `доля трафика в пиковый час: получено 0,01; допустимо от 1/24 (около 0,0417) до 1`.
 
+The model and GPU catalogs (`config/models.yaml`, `config/gpus.yaml`) are checked on load as well: every number against its range, unknown or missing keys (with a hint for a typo), and relations between fields: active parameters do not exceed the total, KV heads divide attention heads, a MoE model sets both expert fields, and a GPU's FP8 and FP4 throughput is not below the next wider format it supports. A format the GPU does not support is written as 0 or left out. A model or GPU name in a scenario or in `--model`/`--gpu` that is not in the catalog is reported with the list of known names.
+
 ## Example: enterprise RAG assistant
 
 2,000 employees, 15 requests a day, 3,000-token prompts (retrieved document chunks), 350-token answers, Qwen2.5-32B in INT4, first token within 2 s, each next token within 60 ms, N+1 redundancy.

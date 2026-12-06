@@ -1,6 +1,8 @@
 """Каталог моделей, GPU и сценариев нагрузки."""
 from __future__ import annotations
 
+import dataclasses
+import difflib
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -86,16 +88,40 @@ class Scenario:
         return self.users * self.requests_per_user_per_day * self.llm_calls_per_request * self.working_days_per_month
 
 
-def load_models() -> dict[str, Model]:
-    raw = yaml.safe_load((ROOT / "config" / "models.yaml").read_text(encoding="utf-8"))["models"]
-    return {k: Model(name=k, **v) for k, v in raw.items()}
+MODELS_PATH = ROOT / "config" / "models.yaml"
+GPUS_PATH = ROOT / "config" / "gpus.yaml"
 
 
-def load_gpus() -> tuple[dict[str, GPU], dict]:
-    raw = yaml.safe_load((ROOT / "config" / "gpus.yaml").read_text(encoding="utf-8"))
-    econ = raw["economics"]
-    validate_economics(econ, where="config/gpus.yaml, economics")
-    return {k: GPU(name=k, **v) for k, v in raw["gpus"].items()}, econ
+def _display_path(path: Path) -> str:
+    """Путь для сообщения: относительно корня репозитория, если файл внутри него."""
+    try:
+        return path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _section(raw, key: str, file: str) -> dict:
+    section = raw.get(key) if isinstance(raw, dict) else None
+    if not isinstance(section, dict) or not section:
+        raise ValidationError(key, f"в файле нет раздела {key} со списком записей", file)
+    return section
+
+
+def load_models(path: Path = MODELS_PATH) -> dict[str, Model]:
+    file = _display_path(path)
+    raw = _section(yaml.safe_load(path.read_text(encoding="utf-8")), "models", file)
+    return {k: Model(name=k, **validate_entry(Model, v, MODEL_LIMITS, MODEL_RULES, f"{file}, модель {k}"))
+            for k, v in raw.items()}
+
+
+def load_gpus(path: Path = GPUS_PATH) -> tuple[dict[str, GPU], dict]:
+    file = _display_path(path)
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    econ = _section(raw, "economics", file)
+    validate_economics(econ, where=f"{file}, economics")
+    gpus = {k: GPU(name=k, **validate_entry(GPU, v, GPU_LIMITS, GPU_RULES, f"{file}, GPU {k}"))
+            for k, v in _section(raw, "gpus", file).items()}
+    return gpus, econ
 
 
 def load_scenario(path: Path) -> Scenario:
@@ -242,3 +268,136 @@ def validate_economics(econ: dict, where: str = "") -> dict:
         if not isinstance(econ.get(name), bool):
             raise ValidationError(name, f"{name}: получено «{econ.get(name)}»; допустимо true или false", where)
     return econ
+
+
+# ---------- Проверка каталогов моделей и GPU ----------
+# Числовые поля проверяются по таблицам MODEL_LIMITS и GPU_LIMITS тем же limit_violation, что и сценарий.
+# Связи между полями записаны в MODEL_RULES и GPU_RULES: каждое правило получает запись целиком
+# (после подстановки значений по умолчанию) и возвращает (поле, сообщение) или None.
+
+MODEL_LIMITS = {
+    "params_b": Limit("всего параметров, млрд", min=0, min_inclusive=False),
+    "active_params_b": Limit("активных параметров на токен, млрд", min=0, min_inclusive=False),
+    "layers": Limit("число слоёв", min=1, integer=True),
+    "attention_heads": Limit("голов внимания", min=1, integer=True),
+    "kv_heads": Limit("голов KV", min=1, integer=True),
+    "head_dim": Limit("размер головы внимания", min=1, integer=True),
+    "max_context": Limit("максимальный контекст, токенов", min=1, integer=True),
+    "experts": Limit("число экспертов", min=0, integer=True, hint="0: плотная модель, не MoE"),
+    "experts_per_token": Limit("экспертов на токен", min=0, integer=True, hint="0: плотная модель, не MoE"),
+    "kv_bytes_per_token_fp16": Limit("KV-кэш на токен в FP16, байт", min=0, integer=True,
+                                     hint="0: по формуле из голов KV"),
+}
+
+GPU_LIMITS = {
+    "vram_gb": Limit("память GPU, ГБ", min=0, min_inclusive=False),
+    "bandwidth_tbs": Limit("пропускная способность памяти, ТБ/с", min=0, min_inclusive=False),
+    "fp16_tflops": Limit("производительность FP16, TFLOPS", min=0, min_inclusive=False),
+    "fp8_tflops": Limit("производительность FP8, TFLOPS", min=0, hint="0: FP8 не поддерживается"),
+    "fp4_tflops": Limit("производительность FP4, TFLOPS", min=0, hint="0: FP4 не поддерживается"),
+    "tdp_w": Limit("потребление, Вт", min=0, min_inclusive=False),
+    # Те же правила есть на странице: цены GPU в ней можно изменить (LIMITS в docs/index.html)
+    "price_usd": Limit("цена GPU, $", min=0),
+    "platform_usd_per_gpu": Limit("сервер на GPU, $", min=0),
+    "cloud_usd_per_hour": Limit("облако, $/ч", min=0),
+}
+
+# Форматы вычислений от широкого к узкому. 0 в поле формата означает, что GPU его не поддерживает
+# (поле можно не указывать, по умолчанию 0); тогда расчёт идёт в FP16 (perf.compute_tflops).
+PRECISION_LADDER = (("fp16_tflops", "FP16"), ("fp8_tflops", "FP8"), ("fp4_tflops", "FP4"))
+
+
+def _active_not_above_total(m: dict):
+    if m["active_params_b"] > m["params_b"]:
+        return "active_params_b", (f"активных параметров на токен, млрд: получено {format_number(m['active_params_b'])}; "
+                                   f"допустимо не больше всего параметров ({format_number(m['params_b'])})")
+
+
+def _kv_heads_divide_heads(m: dict):
+    if m["attention_heads"] % m["kv_heads"]:
+        return "kv_heads", (f"голов KV: получено {format_number(m['kv_heads'])}; допустимо делитель числа голов "
+                            f"внимания ({format_number(m['attention_heads'])}), каждая голова KV обслуживает "
+                            f"одинаковое число голов внимания")
+
+
+def _experts_consistent(m: dict):
+    e, k = m["experts"], m["experts_per_token"]
+    if (e == 0) != (k == 0):
+        return "experts_per_token", (f"экспертов на токен: получено {format_number(k)} при числе экспертов "
+                                     f"{format_number(e)}; у плотной модели оба поля 0, у MoE оба больше 0")
+    if k > e:
+        return "experts_per_token", (f"экспертов на токен: получено {format_number(k)}; допустимо не больше "
+                                     f"числа экспертов ({format_number(e)})")
+
+
+def _precision_ladder(g: dict):
+    """Каждый поддерживаемый узкий формат не медленнее ближайшего более широкого поддерживаемого.
+
+    Неподдерживаемый формат (0) пропускается: у A100 нет FP8 и FP4, у H100 нет FP4, и это допустимо.
+    Ловит перепутанные при переносе из даташита столбцы.
+    """
+    field_, label = PRECISION_LADDER[0]
+    ref_field, ref_label = field_, label
+    for field_, label in PRECISION_LADDER[1:]:
+        v = g[field_]
+        if not v:
+            continue
+        if v < g[ref_field]:
+            return field_, (f"{GPU_LIMITS[field_].label}: получено {format_number(v)}; допустимо 0 (формат не "
+                            f"поддерживается) или не меньше {ref_label} ({format_number(g[ref_field])}), "
+                            f"более узкий формат не медленнее широкого")
+        ref_field, ref_label = field_, label
+
+
+def _interconnect_known(g: dict):
+    from .perf import TP_COMM_OVERHEAD   # perf импортирует catalog, поэтому импорт здесь
+    if g["interconnect"] not in TP_COMM_OVERHEAD:
+        return "interconnect", (f"связь GPU в сервере: получено «{g['interconnect']}»; "
+                                f"допустимо: {', '.join(TP_COMM_OVERHEAD)}")
+
+
+def _flags_and_text(g: dict):
+    if not isinstance(g["production"], bool):
+        return "production", f"production: получено «{g['production']}»; допустимо true или false"
+    if not isinstance(g["note"], str):
+        return "note", f"примечание: получено «{g['note']}»; ожидается текст"
+
+
+MODEL_RULES = (_active_not_above_total, _kv_heads_divide_heads, _experts_consistent)
+GPU_RULES = (_interconnect_known, _flags_and_text, _precision_ladder)
+
+
+def validate_entry(cls, raw, limits: dict, rules: tuple, where: str) -> dict:
+    """Запись каталога: известные ключи, числа по таблице, затем связи между полями. Возвращает поля для cls."""
+    if not isinstance(raw, dict):
+        raise ValidationError("", "запись должна быть набором полей «имя: значение»", where)
+    fields = {f.name: f for f in dataclasses.fields(cls) if f.name != "name"}
+    for key in raw:
+        if key not in fields:
+            close = difflib.get_close_matches(str(key), list(fields), n=1)
+            guess = f"; возможно, имелось в виду {close[0]}" if close else ""
+            raise ValidationError(str(key), f"неизвестное поле «{key}»{guess}; допустимые поля: {', '.join(fields)}", where)
+    entry = {n: f.default for n, f in fields.items() if f.default is not dataclasses.MISSING}
+    entry.update(raw)
+    for name, f in fields.items():
+        if name not in limits and name not in entry:
+            raise ValidationError(name, f"{name}: значение не задано", where)
+    for name, lim in limits.items():
+        msg = limit_violation(lim, entry.get(name))
+        if msg:
+            raise ValidationError(name, msg, where)
+    for rule in rules:
+        found = rule(entry)
+        if found:
+            raise ValidationError(found[0], found[1], where)
+    return entry
+
+
+def check_name(field_: str, label: str, value: str, known, hint: str = "", where: str = "") -> None:
+    """Имя модели или GPU должно быть в каталоге; сообщение перечисляет доступные имена."""
+    if value not in known:
+        # Сначала имя, которое начинается с введённого (h100 -> h100-sxm), затем похожее по написанию
+        close = [k for k in known if k.startswith(str(value))][:1] or difflib.get_close_matches(str(value), list(known), n=1)
+        guess = f"; возможно, имелось в виду {close[0]}" if close else ""
+        raise ValidationError(field_, f"{label}: получено «{value}», такого нет в каталоге{guess}; "
+                                      f"допустимо: {', '.join(known)}{hint}", where)

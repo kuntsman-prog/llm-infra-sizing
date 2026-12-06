@@ -1,7 +1,7 @@
 """Веб-версия (docs/index.html) и Python дают одинаковые результаты.
 
 Тест запускает расчётное ядро страницы через Node.js (tests/web_engine.js) один раз на все случаи;
-если Node.js не установлен, тест пропускается. Проверяются:
+если Node.js не установлен, тест пропускается (при REQUIRE_NODE=1 падает, см. tests/node_helper.py). Проверяются:
   A. каталоги моделей, GPU, экономики и константы расчёта поле в поле; каждая модель и каждая пара
      квантизации и типа KV-кэша;
   B. каждый параметр по отдельности в значениях, отличных от значений по умолчанию, включая крайние;
@@ -14,7 +14,6 @@ import json
 import math
 import os
 import random
-import shutil
 import subprocess
 from dataclasses import dataclass, field, replace
 
@@ -26,9 +25,9 @@ from sizing.catalog import BYTES_PER_PARAM, ECONOMICS_LIMITS, KV_BYTES, QUANT_OV
 from sizing.cli import SORT_KEYS, sort_rows
 from sizing.cost import HOURS_PER_YEAR, estimate
 from sizing.plan import Plan, best_plan
+from tests.node_helper import NODE, needs_node
 
-NODE = shutil.which("node")
-pytestmark = pytest.mark.skipif(NODE is None, reason="Node.js не установлен")
+pytestmark = needs_node
 
 MODELS = load_models()
 GPUS, ECON = load_gpus()

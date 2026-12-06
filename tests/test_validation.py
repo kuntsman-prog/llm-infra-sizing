@@ -3,14 +3,13 @@
 Правила записаны в таблицах SCENARIO_LIMITS и ECONOMICS_LIMITS (sizing/catalog.py) и LIMITS (docs/index.html).
 Тесты сверяют таблицы поле в поле, сравнивают поведение обеих сторон на границах каждого правила,
 атрибуты полей формы, полноту таблиц и готовые данные (сценарии, economics, пресеты страницы).
-Тесты страницы запускают её ядро через Node.js (tests/web_engine.js) и пропускаются без Node.js.
+Тесты страницы запускают её ядро через Node.js (tests/web_engine.js) и пропускаются без Node.js (при REQUIRE_NODE=1 падают, см. tests/node_helper.py).
 """
 import dataclasses
 import functools
 import json
 import math
 import re
-import shutil
 import subprocess
 import typing
 from dataclasses import replace
@@ -21,9 +20,8 @@ from sizing import perf
 from sizing.catalog import (ECONOMICS_FLAGS, ECONOMICS_LIMITS, GPU_LIMITS, ROOT, SCENARIO_LIMITS, Limit, Scenario, ValidationError,
                             format_number, limit_violation, load_gpus, load_scenario, validate, validate_economics)
 from sizing.cli import CALC_FLAGS, main
+from tests.node_helper import NODE, needs_node
 
-NODE = shutil.which("node")
-needs_node = pytest.mark.skipif(NODE is None, reason="Node.js не установлен")
 HTML = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
 SCENARIOS = sorted((ROOT / "config" / "scenarios").glob("*.yaml"))
 BASE = load_scenario(ROOT / "config" / "scenarios" / "assistant.yaml")

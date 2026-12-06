@@ -2,6 +2,8 @@
 
 **English** | [Русский](README.ru.md)
 
+[![tests](https://github.com/kuntsman-prog/llm-infra-sizing/actions/workflows/tests.yml/badge.svg)](https://github.com/kuntsman-prog/llm-infra-sizing/actions/workflows/tests.yml)
+
 Two tools for the first stage of any AI platform, when you need to answer how many GPUs are needed, which ones, and what it will cost:
 
 1. **Sizing calculator.** Given a model, quantization, load profile and target latency, it picks a configuration for different GPUs: tensor parallelism, batch size, number of replicas and servers. It compares the three-year cost of owned hardware, rented cloud GPUs and a provider API.
@@ -35,6 +37,8 @@ python -m sizing.cli models
 python -m sizing.cli gpus
 python -m pytest
 ```
+
+Tests run in GitHub Actions on every pull request and push to `main`, on Python 3.11 and 3.12 with Node.js, so the web parity tests are never skipped there (`REQUIRE_NODE=1` turns a missing Node.js into an error). Locally, without Node.js, those tests are skipped.
 
 The `ask` mode asks questions one by one: the default is shown in brackets, Enter keeps it, invalid input is asked again. At the end the parameters can be saved as a scenario and recalculated with `scenario`. A scenario can also be written in YAML by hand: model, quantization, number of users, requests per day, model calls per request, share of traffic in the peak hour, prompt and output length, target TTFT and time per output token, whether N+1 redundancy is needed.
 

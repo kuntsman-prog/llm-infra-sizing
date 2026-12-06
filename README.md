@@ -27,6 +27,7 @@ python -m sizing.cli calc --model qwen2.5-14b --quant fp8 --users 500 --prompt 1
 python -m sizing.cli calc --help                                 # all command-line parameters
 python -m sizing.cli scenario config/scenarios/assistant.yaml   # ready-made scenario: enterprise RAG assistant
 python -m sizing.cli scenario config/scenarios/assistant.yaml --sort ttft   # same calculation, fastest first
+python -m sizing.cli calc --model qwen2.5-32b --quant int4 --users 2000 --discount-rate 0.15   # costs in today's money at 15% a year
 python -m sizing.cli scenario config/scenarios/agents.yaml      # agent platform on a 70B model
 python -m sizing.cli scenario config/scenarios/documents.yaml   # batch document review on MoE
 python -m sizing.cli kv llama-3.1-70b --context 8000 --sequences 32
@@ -81,7 +82,7 @@ GPU, rental and API prices in `config/gpus.yaml` and the scenarios are **indicat
 
 **Planning.** For TP = 1, 2, 4, 8: weights and KV cache must fit; the batch is the largest that meets the per-token target; replica throughput accounts for prefill pauses; replicas are derived from peak arrival rate and a 70% target utilization, plus a spare. Inter-GPU communication over PCIe costs more than over NVLink. The option with the fewest GPUs wins.
 
-**Cost.** Owned: GPUs and their share of the server, electricity with PUE, maintenance at 10% a year. Inter-server networking, storage and rack space can be added as a share of hardware cost (`--infra-share`). Cloud: hourly rental around the clock or during working hours, or a reservation for the whole term at a discount (`--cloud-reserved`). API: price per input, output and cached tokens. Staff costs are not included.
+**Cost.** Owned: GPUs and their share of the server, electricity with PUE, maintenance at 10% a year. Inter-server networking, storage and rack space can be added as a share of hardware cost (`--infra-share`). Cloud: hourly rental around the clock or during working hours, or a reservation for the whole term at a discount (`--cloud-reserved`). API: price per input, output and cached tokens. An annual discount rate (`--discount-rate`, 0 by default) brings future payments to today's money: hardware is paid upfront, while electricity, maintenance, cloud and API are treated as equal monthly payments and discounted, so a higher rate makes the cloud and the API relatively cheaper. Staff costs are not included.
 
 ## Limitations
 

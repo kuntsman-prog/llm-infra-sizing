@@ -65,7 +65,11 @@ def report(sc, only: list[str] | None = None, econ_override: dict | None = None,
     print(f"Память: веса {weights_gb(m, sc.quant):.1f} ГБ; KV-кэш {kv_bytes_per_token(m, sc.kv_dtype) / 1024:.0f} КБ на токен, "
           f"{kv_gb_per_sequence(m, sc.kv_dtype, ctx):.2f} ГБ на запрос в {ctx} токенов")
     print(f"Цели: время до первого токена до {sc.target_ttft_s} с, на токен до {sc.target_tpot_ms:.0f} мс; "
-          f"резерв N+1: {'да' if sc.ha else 'нет'}\n")
+          f"резерв N+1: {'да' if sc.ha else 'нет'}")
+    if econ.get("discount_rate"):
+        print(f"Ставка дисконтирования: {econ['discount_rate'] * 100:g}% в год; оборудование оплачивается сразу, "
+              f"остальные платежи приведены к сегодняшнему дню")
+    print()
 
     header = f"{'GPU':<13}{'TP':>3}{'реплик':>8}{'GPU':>5}{'батч':>6}{'TTFT, с':>9}{'мс/ток':>8}   {'своё 3 г':>9}{'облако 3 г':>12}{'API 3 г':>9}   {'$/1М ток. своё':>15}"
     print(header)
@@ -146,6 +150,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--cloud-reserved", action="store_true", help="облако зарезервировано на весь срок, оплата круглосуточно со скидкой")
     c.add_argument("--reserved-discount", type=float, help="скидка за резерв, доля от 0 до 1 (по умолчанию из config/gpus.yaml)")
     c.add_argument("--infra-share", type=float, help="сеть, СХД и размещение как доля стоимости оборудования, например 0.15")
+    c.add_argument("--discount-rate", type=float, help="годовая ставка дисконтирования, доля от 0 до 1, например 0.1; "
+                   "оборудование оплачивается сразу, остальные платежи приводятся к сегодняшнему дню (по умолчанию из config/gpus.yaml)")
     c.add_argument("--gpu", action="append", help="ограничить список GPU; можно указать несколько раз")
     c.add_argument("--sort", default="own", choices=list(SORT_KEYS), help=SORT_HELP)
     k = sub.add_parser("kv")
@@ -179,6 +185,11 @@ def main(argv: list[str] | None = None) -> int:
             econ_override["reserved_discount"] = a.reserved_discount
         if a.infra_share is not None:
             econ_override["infra_share"] = a.infra_share
+        if a.discount_rate is not None:
+            if not 0 <= a.discount_rate < 1:
+                print("ошибка в параметрах: ставка дисконтирования задаётся долей от 0 до 1, например 0.1")
+                return 2
+            econ_override["discount_rate"] = a.discount_rate
         return report(sc, a.gpu, econ_override, sort=a.sort)
     if a.cmd == "kv":
         m = load_models()[a.model]

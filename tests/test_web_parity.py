@@ -20,12 +20,13 @@ SCENARIOS = sorted((ROOT / "config" / "scenarios").glob("*.yaml"))
 
 
 # Готовые сценарии и их варианты с новыми параметрами: кэш префиксов, KV-кэш вручную,
-# FP8/FP4, резерв в облаке, доля инфраструктуры, цена кэшированных токенов API
+# FP8/FP4, резерв в облаке, доля инфраструктуры, цена кэшированных токенов API, ставка дисконтирования
 VARIANTS = {
     "as-is": ({}, {}),
     "prefix-reserved-infra": ({"prefix_cache_hit": 0.8, "api_usd_per_m_cached": 0.1},
                               {"cloud_reserved": True, "reserved_discount": 0.4, "infra_share": 0.15}),
     "fp4-kv-manual": ({"quant": "fp4", "kv_kb_per_token": 96.0}, {}),
+    "discount": ({}, {"discount_rate": 0.1}),
 }
 CASES = [(p, v) for p in SCENARIOS for v in VARIANTS] + [("deepseek", "as-is"), ("deepseek", "prefix-reserved-infra")]
 
@@ -50,7 +51,7 @@ def test_web_matches_python(path, variant):
         "apiIn": sc.api_usd_per_m_input, "apiOut": sc.api_usd_per_m_output, "apiCached": sc.api_usd_per_m_cached,
         "prefixHit": sc.prefix_cache_hit, "kvKb": sc.kv_kb_per_token,
         "reserved": econ_over.get("cloud_reserved", False), "reservedDiscount": econ_over.get("reserved_discount"),
-        "infra": econ_over.get("infra_share", 0.0),
+        "infra": econ_over.get("infra_share", 0.0), "discount": econ_over.get("discount_rate", 0.0),
     }
     res = subprocess.run([NODE, str(ROOT / "tests" / "web_engine.js")], input=json.dumps(payload),
                          capture_output=True, text=True, check=True, encoding="utf-8")

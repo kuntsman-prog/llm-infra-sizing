@@ -28,7 +28,7 @@ python -m sizing.cli calc --help                     # every load/cost parameter
 python -m sizing.cli ask                             # interactive questions, can save a scenario YAML
 ```
 
-There is no build step and no linter configured. `tests/test_web_parity.py` needs Node.js on PATH and is skipped otherwise.
+There is no build step and no linter configured. `tests/test_web_parity.py` and the page tests in `tests/test_validation.py` need Node.js on PATH and are skipped otherwise; with `REQUIRE_NODE=1` a missing Node.js is a collection error instead (`tests/node_helper.py`). CI (`.github/workflows/tests.yml`) runs `python -m pytest -ra` on every PR and push to `main`, on Python 3.11 and 3.12 with Node 22 and `REQUIRE_NODE=1`.
 
 ## Architecture
 
